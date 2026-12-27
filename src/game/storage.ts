@@ -1,13 +1,14 @@
 import { DEFAULT_SETTINGS } from './constants';
-import type { DifficultyId, GameSettings, GraphicsQuality, LeaderboardEntry, MapId } from './types';
+import type { DifficultyId, GameSettings, GraphicsQuality, LeaderboardEntry, MapId, VisualStyle } from './types';
 
 const SETTINGS_KEY = 'nacht_zero_settings_v1';
 const LEADERBOARD_KEY = 'nacht_zero_leaderboard_v1';
 const MAX_LEADERBOARD = 10;
 
-const VALID_MAPS: MapId[] = ['kalten', 'depot'];
+const VALID_MAPS: MapId[] = ['depot'];
 const VALID_DIFFS: DifficultyId[] = ['recruit', 'soldier', 'nightmare'];
 const VALID_GFX: GraphicsQuality[] = ['low', 'medium', 'high'];
+const VALID_STYLES: VisualStyle[] = ['ps2', 'modern'];
 
 export function sanitizeSettings(raw: unknown): GameSettings {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
@@ -28,6 +29,9 @@ export function sanitizeSettings(raw: unknown): GameSettings {
     graphics: VALID_GFX.includes(obj.graphics as GraphicsQuality)
       ? (obj.graphics as GraphicsQuality)
       : DEFAULT_SETTINGS.graphics,
+    visualStyle: VALID_STYLES.includes(obj.visualStyle as VisualStyle)
+      ? (obj.visualStyle as VisualStyle)
+      : DEFAULT_SETTINGS.visualStyle,
     showCrosshair: typeof obj.showCrosshair === 'boolean' ? obj.showCrosshair : DEFAULT_SETTINGS.showCrosshair,
     reducedMotion: typeof obj.reducedMotion === 'boolean' ? obj.reducedMotion : DEFAULT_SETTINGS.reducedMotion,
     difficulty: VALID_DIFFS.includes(obj.difficulty as DifficultyId)

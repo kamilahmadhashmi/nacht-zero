@@ -2,17 +2,33 @@ import { N8AOPostPass } from 'n8ao';
 import {
   BlendFunction,
   BloomEffect,
+  ChromaticAberrationEffect,
   EffectComposer,
   EffectPass,
+  GlitchEffect,
+  GlitchMode,
   NoiseEffect,
   Pass,
   RenderPass,
+  ScanlineEffect,
   ToneMappingEffect,
   ToneMappingMode,
   VignetteEffect,
 } from 'postprocessing';
 import * as THREE from 'three';
-import type { GraphicsQuality } from '../game/types';
+import type { GraphicsQuality, VisualStyle } from '../game/types';
+import { Ps2Effect } from './Ps2Effect';
+
+export interface DreadFxState {
+  fogBlend: number;
+  hpRatio: number;
+  hitPulse: number;
+  downed: boolean;
+  lightningFlash: number;
+  glitchPulse: number;
+  reducedMotion: boolean;
+  worldTime?: number;
+}
 
 /**
  * Lightweight full-screen HDR sanitizer placed right before `BloomEffect`.
@@ -84,21 +100,31 @@ export class RenderPipeline {
   private bloom: BloomEffect | null = null;
   private vignette: VignetteEffect | null = null;
   private noise: NoiseEffect | null = null;
+  private chromatic: ChromaticAberrationEffect | null = null;
+  private scanline: ScanlineEffect | null = null;
+  private ps2: Ps2Effect | null = null;
+  private glitch: GlitchEffect | null = null;
+  private mainEffectPass: EffectPass | null = null;
+  private glitchPass: EffectPass | null = null;
+  private readonly chromaOffset = new THREE.Vector2(0, 0);
   private envRT: THREE.WebGLRenderTarget | null = null;
   private quality: GraphicsQuality = 'high';
+  private visualStyle: VisualStyle = 'ps2';
 
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, quality: GraphicsQuality) {
+  constructor(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    quality: GraphicsQuality,
+    visualStyle: VisualStyle = 'ps2'
+  ) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
     this.quality = quality;
+    this.visualStyle = visualStyle;
     this.setupEnvironmentMap();
-    this.configure(quality);
-  }
-
-  public setMoonLight(_light: THREE.DirectionalLight | null): void {
-    // Kept for caller compatibility; volumetric rays use MapBuilder window light shafts
-    // to avoid `three-good-godrays`'s `pow(negative, nonInt)` NaN black-screen bug.
+    this.configure(quality, visualStyle);
   }
 
   private setupEnvironmentMap(): void {
@@ -108,25 +134,22 @@ export class RenderPipeline {
     const envScene = new THREE.Scene();
     envScene.background = new THREE.Color(0x0c1118);
 
-    const topStrip = new THREE.Mesh(
-      new THREE.PlaneGeometry(10, 3),
-      new THREE.MeshBasicMaterial({ color: 0xffc682, side: THREE.DoubleSide })
-    );
+    const topGeo = new THREE.PlaneGeometry(10, 3);
+    const topMat = new THREE.MeshBasicMaterial({ color: 0xffc682, side: THREE.DoubleSide });
+    const topStrip = new THREE.Mesh(topGeo, topMat);
     topStrip.position.set(0, 5, 0);
     topStrip.rotation.x = Math.PI / 2;
     envScene.add(topStrip);
 
-    const moonStrip = new THREE.Mesh(
-      new THREE.PlaneGeometry(12, 4),
-      new THREE.MeshBasicMaterial({ color: 0x5d8fc7, side: THREE.DoubleSide })
-    );
+    const moonGeo = new THREE.PlaneGeometry(12, 4);
+    const moonMat = new THREE.MeshBasicMaterial({ color: 0x5d8fc7, side: THREE.DoubleSide });
+    const moonStrip = new THREE.Mesh(moonGeo, moonMat);
     moonStrip.position.set(0, 1.5, -8);
     envScene.add(moonStrip);
 
-    const floorStrip = new THREE.Mesh(
-      new THREE.PlaneGeometry(12, 12),
-      new THREE.MeshBasicMaterial({ color: 0x2a241d, side: THREE.DoubleSide })
-    );
+    const floorGeo = new THREE.PlaneGeometry(12, 12);
+    const floorMat = new THREE.MeshBasicMaterial({ color: 0x2a241d, side: THREE.DoubleSide });
+    const floorStrip = new THREE.Mesh(floorGeo, floorMat);
     floorStrip.position.set(0, -4, 0);
     floorStrip.rotation.x = -Math.PI / 2;
     envScene.add(floorStrip);
@@ -134,11 +157,18 @@ export class RenderPipeline {
     this.envRT = pmrem.fromScene(envScene, 0.04);
     this.scene.environment = this.envRT.texture;
     this.scene.environmentIntensity = 0.55;
+    topGeo.dispose();
+    topMat.dispose();
+    moonGeo.dispose();
+    moonMat.dispose();
+    floorGeo.dispose();
+    floorMat.dispose();
     pmrem.dispose();
   }
 
-  public configure(quality: GraphicsQuality): void {
+  public configure(quality: GraphicsQuality, visualStyle: VisualStyle = this.visualStyle): void {
     this.quality = quality;
+    this.visualStyle = visualStyle;
     this.disposeComposer();
 
     if (quality === 'low') {
@@ -198,32 +228,115 @@ export class RenderPipeline {
       const vignette = new VignetteEffect({ offset: 0.34, darkness: 0.58 });
       this.vignette = vignette;
       const noise = new NoiseEffect({ blendFunction: BlendFunction.SOFT_LIGHT, premultiply: false });
-      noise.blendMode.opacity.value = 0.18;
+      noise.blendMode.opacity.value = visualStyle === 'ps2' ? 0.08 : 0.18;
       this.noise = noise;
-      composer.addPass(new EffectPass(this.camera, bloom, vignette, noise, toneMapping));
+      const chromatic = new ChromaticAberrationEffect({
+        offset: this.chromaOffset,
+        radialModulation: true,
+        modulationOffset: 0.32,
+      });
+      this.chromatic = chromatic;
+      const ps2 = new Ps2Effect();
+      ps2.setState(visualStyle === 'ps2' ? 1 : 0, 0, 0, false);
+      this.ps2 = ps2;
+
+      const mainPass =
+        visualStyle === 'ps2'
+          ? new EffectPass(this.camera, bloom, vignette, noise, chromatic, toneMapping, ps2)
+          : (() => {
+              const scanline = new ScanlineEffect({
+                blendFunction: BlendFunction.OVERLAY,
+                density: 1.45,
+              });
+              scanline.blendMode.opacity.value = 0.02;
+              this.scanline = scanline;
+              return new EffectPass(this.camera, bloom, vignette, noise, chromatic, scanline, toneMapping);
+            })();
+      composer.addPass(mainPass);
+
+      const glitch = new GlitchEffect({
+        delay: new THREE.Vector2(0.04, 0.1),
+        duration: new THREE.Vector2(0.05, 0.09),
+        strength: new THREE.Vector2(0.035, 0.095),
+        columns: 0.03,
+        ratio: 0.9,
+      });
+      glitch.mode = GlitchMode.DISABLED;
+      const glitchPass = new EffectPass(this.camera, glitch);
+      glitchPass.enabled = false; // Zero GPU cost when idle — enables only during dread spikes!
+      glitchPass.renderToScreen = false;
+      composer.addPass(glitchPass);
+      // Explicitly keep `mainPass` writing to screen while `glitchPass` is disabled!
+      // (EffectComposer marks the last added pass `renderToScreen = true` even when disabled.)
+      mainPass.renderToScreen = true;
+      this.mainEffectPass = mainPass;
+      this.glitch = glitch;
+      this.glitchPass = glitchPass;
     } else {
-      composer.addPass(new EffectPass(this.camera, bloom, toneMapping));
+      const chromatic = new ChromaticAberrationEffect({
+        offset: this.chromaOffset,
+        radialModulation: true,
+        modulationOffset: 0.35,
+      });
+      this.chromatic = chromatic;
+      const ps2 = new Ps2Effect();
+      ps2.setState(visualStyle === 'ps2' ? 1 : 0, 0, 0, false);
+      this.ps2 = ps2;
+      composer.addPass(
+        visualStyle === 'ps2'
+          ? new EffectPass(this.camera, bloom, chromatic, toneMapping, ps2)
+          : new EffectPass(this.camera, bloom, chromatic, toneMapping)
+      );
     }
 
     this.composer = composer;
   }
 
-  public setDarkFogMood(blend: number, vignetteDarkness = 0.7, noiseOpacity = 0.22): void {
-    const t = Math.max(0, Math.min(1, blend));
+  /**
+   * Drives dynamic horror post-processing using already-installed `pmndrs/postprocessing`
+   * effects: subtle chromatic split on low HP/hits/fog, faint analog grain in dark rounds,
+   * lightning bloom punch, and a zero-idle-cost micro-glitch burst during trauma spikes.
+   */
+  public setDreadState(state: DreadFxState): void {
+    const fog = Math.max(0, Math.min(1, state.fogBlend));
+    const lowHp = Math.max(0, Math.min(1, (0.45 - state.hpRatio) / 0.45));
+    const trauma = Math.max(0, Math.min(1, state.hitPulse * 0.85 + (state.downed ? 0.75 : 0)));
+    const flash = Math.max(0, Math.min(1, state.lightningFlash));
+
     if (this.bloom) {
-      const base = this.quality === 'high' ? 0.36 : 0.26;
-      this.bloom.intensity = THREE.MathUtils.lerp(base, base + 0.06, t);
+      const base = this.quality === 'high' ? 0.34 : 0.24;
+      this.bloom.intensity = base + fog * 0.06 + flash * 0.16;
     }
     if (this.vignette) {
-      this.vignette.darkness = THREE.MathUtils.lerp(0.58, vignetteDarkness, t);
+      this.vignette.darkness = Math.min(0.88, THREE.MathUtils.lerp(0.56, 0.72, fog) + lowHp * 0.16 + trauma * 0.08 - flash * 0.12);
     }
     if (this.noise) {
-      this.noise.blendMode.opacity.value = THREE.MathUtils.lerp(0.18, noiseOpacity, t);
+      const base = this.visualStyle === 'ps2' ? 0.06 : 0.16;
+      this.noise.blendMode.opacity.value = THREE.MathUtils.lerp(base, base + 0.08, fog) + lowHp * 0.06;
     }
-  }
-
-  public setHoundMood(isHoundRound: boolean): void {
-    this.setDarkFogMood(isHoundRound ? 1 : 0, 0.62, 0.2);
+    if (this.scanline) {
+      this.scanline.blendMode.opacity.value = 0.015 + fog * 0.045 + (state.downed ? 0.05 : 0);
+    }
+    if (this.ps2) {
+      const dread = Math.min(1, Math.max(fog * 0.78, lowHp * 0.85, state.downed ? 0.95 : 0, trauma * 0.7));
+      this.ps2.setState(
+        this.visualStyle === 'ps2' ? 1 : 0,
+        state.worldTime ?? 0,
+        dread,
+        state.reducedMotion
+      );
+    }
+    if (this.chromatic) {
+      const amt = state.reducedMotion ? 0 : Math.min(0.0045, fog * 0.00055 + lowHp * 0.0014 + trauma * 0.0024);
+      this.chromaOffset.set(amt, amt * 0.45);
+    }
+    if (this.glitch && this.glitchPass && this.mainEffectPass) {
+      const active = !state.reducedMotion && state.glitchPulse > 0.02;
+      this.glitchPass.enabled = active;
+      this.glitchPass.renderToScreen = active;
+      this.mainEffectPass.renderToScreen = !active;
+      this.glitch.mode = active ? GlitchMode.CONSTANT_MILD : GlitchMode.DISABLED;
+    }
   }
 
   public setSize(width: number, height: number): void {
@@ -245,6 +358,12 @@ export class RenderPipeline {
     this.bloom = null;
     this.vignette = null;
     this.noise = null;
+    this.chromatic = null;
+    this.scanline = null;
+    this.ps2 = null;
+    this.glitch = null;
+    this.mainEffectPass = null;
+    this.glitchPass = null;
   }
 
   public dispose(): void {

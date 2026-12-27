@@ -56,6 +56,12 @@ export class ParticleSystem {
   private readonly decals: THREE.Mesh[] = [];
   private readonly projectedDecals: THREE.Mesh[] = [];
   private readonly bloodPools: THREE.Mesh[] = [];
+  private readonly tracerPool: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; life: number; maxLife: number }[] = [];
+  private readonly ringPool: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; life: number; maxLife: number; maxScale: number }[] = [];
+  private particleCursor = 0;
+  private puffCursor = 0;
+  private tracerCursor = 0;
+  private ringCursor = 0;
   private decalCursor = 0;
   private bloodPoolCursor = 0;
   private readonly quarks: QuarksVfx;
@@ -94,6 +100,9 @@ export class ParticleSystem {
 
   private readonly tmpUp = new THREE.Vector3(0, 1, 0);
   private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpDummy = new THREE.Object3D();
+  private readonly tmpScale = new THREE.Vector3();
+  private readonly tmpArcPts: THREE.Vector3[] = Array.from({ length: 7 }, () => new THREE.Vector3());
 
   constructor(
     scene: THREE.Scene,
@@ -183,6 +192,37 @@ export class ParticleSystem {
       scene.add(b);
       this.bloodPools.push(b);
     }
+
+    for (let i = 0; i < 28; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Mesh(this.tracerGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      this.tracerPool.push({ mesh, mat, life: 0, maxLife: 0.08 });
+    }
+
+    for (let i = 0; i < 8; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xff7b29,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Mesh(this.ringGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.visible = false;
+      scene.add(mesh);
+      this.ringPool.push({ mesh, mat, life: 0, maxLife: 0.42, maxScale: 1 });
+    }
   }
 
   private getBasicMat(color: number): THREE.MeshBasicMaterial {
@@ -206,7 +246,15 @@ export class ParticleSystem {
     geo: THREE.BufferGeometry = this.boxGeo,
     rotSpeed = 6
   ): void {
-    const slot = this.particles.find((p) => p.life <= 0);
+    let slot: Particle | undefined;
+    for (let i = 0; i < this.particles.length; i++) {
+      const idx = (this.particleCursor + i) % this.particles.length;
+      if (this.particles[idx].life <= 0) {
+        slot = this.particles[idx];
+        this.particleCursor = (idx + 1) % this.particles.length;
+        break;
+      }
+    }
     if (!slot) return;
     slot.mesh.geometry = geo;
     slot.mesh.material = this.getBasicMat(color);
@@ -235,7 +283,15 @@ export class ParticleSystem {
     rise = 0.6,
     additive = false
   ): void {
-    const slot = this.puffs.find((p) => p.life <= 0);
+    let slot: PuffSprite | undefined;
+    for (let i = 0; i < this.puffs.length; i++) {
+      const idx = (this.puffCursor + i) % this.puffs.length;
+      if (this.puffs[idx].life <= 0) {
+        slot = this.puffs[idx];
+        this.puffCursor = (idx + 1) % this.puffs.length;
+        break;
+      }
+    }
     if (!slot) return;
     const mat = slot.sprite.material as THREE.SpriteMaterial;
     mat.map = additive ? (this.glowTex ?? this.smokeTex) : (this.smokeTex ?? this.glowTex);
@@ -408,19 +464,16 @@ export class ParticleSystem {
         13
       );
     }
-    const rMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const ring = new THREE.Mesh(this.ringGeo, rMat);
-    ring.position.set(pos.x, Math.max(0.18, pos.y), pos.z);
-    ring.rotation.x = -Math.PI / 2;
-    this.scene.add(ring);
-    this.rings.push({ mesh: ring, life: 0.42, maxLife: 0.42, maxScale: radius * 2.4 });
+    const rSlot = this.ringPool[this.ringCursor];
+    this.ringCursor = (this.ringCursor + 1) % this.ringPool.length;
+    rSlot.mat.color.setHex(color);
+    rSlot.mat.opacity = 0.9;
+    rSlot.mesh.position.set(pos.x, Math.max(0.18, pos.y), pos.z);
+    rSlot.mesh.scale.setScalar(0.5);
+    rSlot.mesh.visible = true;
+    rSlot.life = 0.42;
+    rSlot.maxLife = 0.42;
+    rSlot.maxScale = radius * 2.4;
   }
 
   public ejectCasing(pos: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3): void {
@@ -446,35 +499,31 @@ export class ParticleSystem {
     this.tmpDir.subVectors(end, start);
     const dist = this.tmpDir.length();
     if (dist < 0.2) return;
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.9,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const bolt = new THREE.Mesh(this.tracerGeo, mat);
-    bolt.position.lerpVectors(start, end, 0.5);
-    bolt.lookAt(end);
-    bolt.scale.set(duration > 0.1 ? 1.85 : 0.95, duration > 0.1 ? 1.85 : 0.95, dist);
-    this.scene.add(bolt);
-    this.beams.push({ obj: bolt, mat, life: duration, maxLife: duration });
+    const slot = this.tracerPool[this.tracerCursor];
+    this.tracerCursor = (this.tracerCursor + 1) % this.tracerPool.length;
+    slot.mat.color.setHex(color);
+    slot.mat.opacity = 0.9;
+    slot.mesh.position.lerpVectors(start, end, 0.5);
+    slot.mesh.lookAt(end);
+    slot.mesh.scale.set(duration > 0.1 ? 1.85 : 0.95, duration > 0.1 ? 1.85 : 0.95, dist);
+    slot.mesh.visible = true;
+    slot.life = duration;
+    slot.maxLife = duration;
   }
 
   public addLightningArc(start: THREE.Vector3, end: THREE.Vector3, color = 0x38bdf8): void {
     const segments = 6;
-    const pts: THREE.Vector3[] = [];
     for (let i = 0; i <= segments; i++) {
       const t = i / segments;
-      const p = new THREE.Vector3().lerpVectors(start, end, t);
+      const p = this.tmpArcPts[i];
+      p.lerpVectors(start, end, t);
       if (i > 0 && i < segments) {
         p.x += (Math.random() - 0.5) * 0.52;
         p.y += (Math.random() - 0.5) * 0.52;
         p.z += (Math.random() - 0.5) * 0.52;
       }
-      pts.push(p);
     }
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const geo = new THREE.BufferGeometry().setFromPoints(this.tmpArcPts);
     const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1 });
     const line = new THREE.Line(geo, mat);
     this.scene.add(line);
@@ -505,11 +554,11 @@ export class ParticleSystem {
     size = 0.9
   ): void {
     try {
-      const dummy = new THREE.Object3D();
-      dummy.position.copy(pos);
-      dummy.lookAt(pos.x + normal.x, pos.y + normal.y, pos.z + normal.z);
-      dummy.rotateZ(Math.random() * Math.PI * 2);
-      const geo = new DecalGeometry(target, pos, dummy.rotation, new THREE.Vector3(size, size, 0.35));
+      this.tmpDummy.position.copy(pos);
+      this.tmpDummy.lookAt(pos.x + normal.x, pos.y + normal.y, pos.z + normal.z);
+      this.tmpDummy.rotateZ(Math.random() * Math.PI * 2);
+      this.tmpScale.set(size, size, 0.35);
+      const geo = new DecalGeometry(target, pos, this.tmpDummy.rotation, this.tmpScale);
       const mesh = new THREE.Mesh(geo, kind === 'blood' ? this.bloodDecalMat : this.scorchDecalMat);
       this.scene.add(mesh);
       this.projectedDecals.push(mesh);
@@ -573,6 +622,28 @@ export class ParticleSystem {
       (pf.sprite.material as THREE.SpriteMaterial).opacity = (1 - t) * 0.68;
     }
 
+    for (const tr of this.tracerPool) {
+      if (tr.life <= 0) continue;
+      tr.life -= dt;
+      if (tr.life <= 0) {
+        tr.mesh.visible = false;
+      } else {
+        tr.mat.opacity = (tr.life / tr.maxLife) * 0.9;
+      }
+    }
+
+    for (const rp of this.ringPool) {
+      if (rp.life <= 0) continue;
+      rp.life -= dt;
+      if (rp.life <= 0) {
+        rp.mesh.visible = false;
+      } else {
+        const t = 1 - rp.life / rp.maxLife;
+        rp.mesh.scale.setScalar(0.5 + t * rp.maxScale);
+        rp.mat.opacity = (1 - t) * 0.88;
+      }
+    }
+
     for (let i = this.beams.length - 1; i >= 0; i--) {
       const b = this.beams[i];
       b.life -= dt;
@@ -617,6 +688,14 @@ export class ParticleSystem {
     this.bloodDecalMat.dispose();
     this.scorchDecalMat.dispose();
     for (const bp of this.bloodPools) this.scene.remove(bp);
+    for (const tr of this.tracerPool) {
+      this.scene.remove(tr.mesh);
+      tr.mat.dispose();
+    }
+    for (const rp of this.ringPool) {
+      this.scene.remove(rp.mesh);
+      rp.mat.dispose();
+    }
     for (const b of this.beams) {
       this.scene.remove(b.obj);
       if (b.obj instanceof THREE.Line) b.obj.geometry.dispose();

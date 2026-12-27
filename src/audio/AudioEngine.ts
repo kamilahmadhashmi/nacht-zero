@@ -1,4 +1,7 @@
+import type ResonanceAudio from 'resonance-audio';
+import type { ResonanceSource } from 'resonance-audio';
 import type { WeaponId, ZombieArchetype } from '../game/types';
+import { ProceduralDrone } from './ProceduralDrone';
 import { WEAPON_AUDIO_PROFILES, type WeaponAudioProfile } from './WeaponAudioProfiles';
 
 export type SurfaceType = 'concrete' | 'dirt' | 'metal' | 'wood';
@@ -166,6 +169,13 @@ export class AudioEngine {
   private darkFogDroneGain: GainNode | null = null;
   private darkFogWindGain: GainNode | null = null;
   private darkFogActive = false;
+  private proceduralDrone: ProceduralDrone | null = null;
+  private droneDreadLevel = 0;
+  // Lazy-loaded Google Resonance Audio (Apache-2.0) binaural room + pooled sources
+  private resonanceScene: ResonanceAudio | null = null;
+  private resonancePool: ResonanceSource[] = [];
+  private resonanceCursor = 0;
+  private resonanceLoading = false;
   private noiseBuffer: AudioBuffer | null = null;
   private buffers = new Map<string, AudioBuffer>();
   private loadingStarted = false;
@@ -181,8 +191,16 @@ export class AudioEngine {
   private musicVol = 0.45;
   private muted = false;
   private isPaused = false;
+  private tabHidden = false;
   private powerOn = false;
   private isIndoor = true;
+  private envInitialized = false;
+  private lastListenerX = Number.NaN;
+  private lastListenerY = Number.NaN;
+  private lastListenerZ = Number.NaN;
+  private lastListenerYaw = Number.NaN;
+  private lastListenerPitch = Number.NaN;
+  private lastListenerAt = 0;
 
   // Concurrency, cooldowns & non-repeating take tracking
   private activeVoices = 0;
@@ -241,7 +259,10 @@ export class AudioEngine {
       this.masterGain.connect(comp).connect(this.ctx.destination);
 
       this.noiseBuffer = this.createNoiseBuffer(2.0);
+      this.proceduralDrone = new ProceduralDrone(this.ctx, this.ambienceGain, this.noiseBuffer);
+      this.proceduralDrone.setIntensity(this.darkFogActive ? 0.95 : this.droneDreadLevel, this.darkFogActive);
       this.applyVolumes();
+      this.initResonanceAudio();
     }
 
     if (this.ctx.state === 'suspended') {
@@ -264,6 +285,18 @@ export class AudioEngine {
     if (ui !== undefined) this.uiVol = Math.max(0, Math.min(1, ui));
     if (muted !== undefined) this.muted = muted;
     this.applyVolumes();
+  }
+
+  public setTabHidden(hidden: boolean): void {
+    this.tabHidden = hidden;
+    if (!this.ctx || this.disposed) return;
+    if (hidden) {
+      if (this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    } else if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
   }
 
   public setPaused(paused: boolean): void {
@@ -290,7 +323,24 @@ export class AudioEngine {
     this.listenerPos.x = x;
     this.listenerPos.y = y;
     this.listenerPos.z = z;
-    if (!this.ctx) return;
+    if (!this.ctx || this.tabHidden) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastListenerAt < 45) return; // ~22 Hz max — stops AudioParam timeline spam
+    if (
+      Math.abs(x - this.lastListenerX) < 0.02 &&
+      Math.abs(y - this.lastListenerY) < 0.02 &&
+      Math.abs(z - this.lastListenerZ) < 0.02 &&
+      Math.abs(yaw - this.lastListenerYaw) < 0.01 &&
+      Math.abs(pitch - this.lastListenerPitch) < 0.01
+    ) {
+      return;
+    }
+    this.lastListenerAt = nowMs;
+    this.lastListenerX = x;
+    this.lastListenerY = y;
+    this.lastListenerZ = z;
+    this.lastListenerYaw = yaw;
+    this.lastListenerPitch = pitch;
     const L = this.ctx.listener;
     const fx = -Math.sin(yaw) * Math.cos(pitch);
     const fy = Math.sin(pitch);
@@ -307,21 +357,92 @@ export class AudioEngine {
       L.upY.value = 1;
       L.upZ.value = 0;
     }
+    if (this.resonanceScene) {
+      this.resonanceScene.setListenerPosition(x, y, z);
+      this.resonanceScene.setListenerOrientation(fx, fy, fz, 0, 1, 0);
+    }
   }
 
   public setEnvironment(isIndoor: boolean, powerOn: boolean): void {
+    if (this.envInitialized && isIndoor === this.isIndoor && powerOn === this.powerOn) return;
+    this.envInitialized = true;
     this.isIndoor = isIndoor;
     this.powerOn = powerOn;
     if (!this.ctx || !this.bunkerWetGain || !this.outdoorWetGain) return;
     const now = this.ctx.currentTime;
     this.bunkerWetGain.gain.setTargetAtTime(isIndoor ? 0.28 : 0.07, now, 0.25);
     this.outdoorWetGain.gain.setTargetAtTime(isIndoor ? 0.04 : 0.26, now, 0.25);
+    this.applyResonanceRoom(isIndoor);
     if (this.indoorAmbGain) {
       const target = isIndoor ? (powerOn ? 0.22 : 0.14) : powerOn ? 0.07 : 0.04;
       this.indoorAmbGain.gain.setTargetAtTime(target, now, 0.45);
     }
     if (this.outdoorAmbGain) {
       this.outdoorAmbGain.gain.setTargetAtTime(isIndoor ? 0.05 : 0.22, now, 0.45);
+    }
+  }
+
+  private async initResonanceAudio(): Promise<void> {
+    if (this.resonanceLoading || this.resonanceScene || !this.ctx || !this.pauseFilter || this.disposed) return;
+    this.resonanceLoading = true;
+    try {
+      const mod = await import('resonance-audio');
+      const ResonanceCtor = (mod.default ?? mod) as typeof ResonanceAudio;
+      if (this.disposed || !this.ctx || !this.pauseFilter) return;
+      const scene = new ResonanceCtor(this.ctx, { ambisonicOrder: 1 });
+      const resGain = this.ctx.createGain();
+      resGain.gain.value = 1.0;
+      scene.output.connect(resGain).connect(this.pauseFilter);
+      // Pre-allocate fixed 6-source pool so zombie/world audio never leaks `_sources`.
+      const pool: ResonanceSource[] = [];
+      for (let i = 0; i < 6; i++) {
+        pool.push(
+          scene.createSource({
+            minDistance: 2.5,
+            maxDistance: 36,
+            rolloff: 'logarithmic',
+            sourceWidth: 12,
+          })
+        );
+      }
+      this.resonanceScene = scene;
+      this.resonancePool = pool;
+      this.applyResonanceRoom(this.isIndoor);
+    } catch {
+      // Fallback transparently to native Web Audio HRTF PannerNode.
+    } finally {
+      this.resonanceLoading = false;
+    }
+  }
+
+  private applyResonanceRoom(isIndoor: boolean): void {
+    if (!this.resonanceScene) return;
+    if (isIndoor) {
+      // Tight coarse-concrete bunker with cold metal doors & bare brick
+      this.resonanceScene.setRoomProperties(
+        { width: 16, height: 4.6, depth: 18 },
+        {
+          left: 'concrete-block-coarse',
+          right: 'concrete-block-coarse',
+          front: 'brick-bare',
+          back: 'metal',
+          down: 'polished-concrete-or-tile',
+          up: 'concrete-block-coarse',
+        }
+      );
+    } else {
+      // Open moonlit depot switchyard / trench
+      this.resonanceScene.setRoomProperties(
+        { width: 42, height: 24, depth: 42 },
+        {
+          left: 'transparent',
+          right: 'transparent',
+          front: 'transparent',
+          back: 'transparent',
+          down: 'grass',
+          up: 'transparent',
+        }
+      );
     }
   }
 
@@ -409,9 +530,10 @@ export class AudioEngine {
       const filt = ctx.createBiquadFilter();
       filt.type = opts.filterType ?? 'lowpass';
       let hz = opts.filterHz ?? 18000;
-      if (opts.occluded) hz = Math.min(hz, 920);
+      // Stronger frequency-dependent door/wall occlusion so locked-room zombies sound truly muffled!
+      if (opts.occluded) hz = Math.min(hz, 620);
       filt.frequency.value = hz;
-      filt.Q.value = 0.7;
+      filt.Q.value = opts.occluded ? 0.9 : 0.7;
       head.connect(filt);
       head = filt;
     }
@@ -419,30 +541,41 @@ export class AudioEngine {
     head.connect(gainNode);
     head = gainNode;
 
-    if (opts.pos && typeof ctx.createPanner === 'function') {
-      const panner = ctx.createPanner();
-      panner.panningModel = 'HRTF';
-      panner.distanceModel = 'inverse';
-      panner.refDistance = opts.refDist ?? 4.5;
-      panner.maxDistance = opts.maxDist ?? 38;
-      panner.rolloffFactor = 1.25;
-      panner.positionX.value = opts.pos.x;
-      panner.positionY.value = opts.pos.y;
-      panner.positionZ.value = opts.pos.z;
-      head.connect(panner);
-      head = panner;
-    }
+    // Route spatialized zombie/environmental dread voices through Resonance Audio FOA room engine
+    if (opts.pos && (opts.isZombie || opts.bus === 'ambience') && this.resonancePool.length > 0 && !opts.loop) {
+      const rSrc = this.resonancePool[this.resonanceCursor % this.resonancePool.length];
+      this.resonanceCursor++;
+      rSrc.setMinDistance(Math.max(1, (opts.refDist ?? 4.5) * 0.7));
+      rSrc.setMaxDistance(opts.maxDist ?? 36);
+      rSrc.setPosition(opts.pos.x, opts.pos.y, opts.pos.z);
+      gainNode.gain.value = Math.max(0, Math.min(1.8, (opts.gain ?? 0.6) * (opts.occluded ? 0.72 : 1.05)));
+      head.connect(rSrc.input);
+    } else {
+      if (opts.pos && typeof ctx.createPanner === 'function') {
+        const panner = ctx.createPanner();
+        panner.panningModel = 'HRTF';
+        panner.distanceModel = 'inverse';
+        panner.refDistance = opts.refDist ?? 4.5;
+        panner.maxDistance = opts.maxDist ?? 38;
+        panner.rolloffFactor = 1.25;
+        panner.positionX.value = opts.pos.x;
+        panner.positionY.value = opts.pos.y;
+        panner.positionZ.value = opts.pos.z;
+        head.connect(panner);
+        head = panner;
+      }
 
-    const dest =
-      opts.bus === 'ui'
-        ? this.uiGain
-        : opts.bus === 'ambience'
-          ? this.ambienceGain
-          : opts.bus === 'music'
-            ? this.musicGain
-            : this.sfxGain;
-    if (!dest) return null;
-    head.connect(dest);
+      const dest =
+        opts.bus === 'ui'
+          ? this.uiGain
+          : opts.bus === 'ambience'
+            ? this.ambienceGain
+            : opts.bus === 'music'
+              ? this.musicGain
+              : this.sfxGain;
+      if (!dest) return null;
+      head.connect(dest);
+    }
 
     if (!opts.loop) {
       this.activeVoices++;
@@ -545,6 +678,9 @@ export class AudioEngine {
 
   public setDarkFogMode(active: boolean, droneLevel = 0.12): void {
     this.darkFogActive = active;
+    if (this.proceduralDrone) {
+      this.proceduralDrone.setIntensity(active ? Math.max(0.75, this.droneDreadLevel) : this.droneDreadLevel * 0.45, active);
+    }
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     if (this.darkFogDroneGain) {
@@ -556,6 +692,44 @@ export class AudioEngine {
     if (this.indoorAmbGain) {
       const normal = this.isIndoor ? (this.powerOn ? 0.22 : 0.14) : this.powerOn ? 0.07 : 0.04;
       this.indoorAmbGain.gain.setTargetAtTime(active ? normal * 0.4 : normal, now, 1.2);
+    }
+  }
+
+  public setDreadLevel(level: number): void {
+    const next = Math.max(0, Math.min(1, level));
+    if (Math.abs(next - this.droneDreadLevel) < 0.04) return;
+    this.droneDreadLevel = next;
+    this.proceduralDrone?.setIntensity(this.darkFogActive ? Math.max(0.75, next) : next * 0.45, this.darkFogActive);
+  }
+
+  public playThunder(distRatio = 0.5): void {
+    if (!this.ctx || !this.ambienceGain || !this.noiseBuffer || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('thunder', 2200)) return;
+    const d = Math.max(0, Math.min(1, distRatio));
+    const vol = (this.isIndoor ? 0.26 : 0.42) * (1 - d * 0.52);
+    const dur = 2.0 + d * 1.9;
+    const now = this.ctx.currentTime;
+
+    // Rolling low-passed storm rumble
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(this.isIndoor ? 240 : 420, now);
+    lp.frequency.exponentialRampToValueAtTime(58, now + dur);
+    lp.Q.value = 1.2;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(vol * 0.45, now + 0.55);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(lp).connect(g).connect(this.ambienceGain);
+    src.start(now, Math.random() * 0.8, dur + 0.05);
+
+    // Subtle sub-bass chest crack for close strikes
+    if (d < 0.45) {
+      this.playSubThump(42, 0.85, 0.34 * (1 - d));
     }
   }
 
@@ -1094,6 +1268,10 @@ export class AudioEngine {
       }
     }
     this.ambientNodes = [];
+    this.proceduralDrone?.dispose();
+    this.proceduralDrone = null;
+    this.resonancePool = [];
+    this.resonanceScene = null;
     this.buffers.clear();
     this.ctx?.close().catch(() => {});
     this.ctx = null;

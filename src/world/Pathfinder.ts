@@ -1,5 +1,22 @@
 import type { AABB } from '../game/types';
 
+export interface FlowDirection {
+  dx: number;
+  dz: number;
+  reachable: boolean;
+}
+
+const NEIGHBOR_DIRS: readonly (readonly [number, number])[] = [
+  [-1, 0],
+  [1, 0],
+  [0, -1],
+  [0, 1],
+  [-1, -1],
+  [1, -1],
+  [-1, 1],
+  [1, 1],
+];
+
 /**
  * 2D grid BFS flow-field pathfinder.
  * Zombies follow the smooth gradient toward the player, dynamically routing
@@ -154,37 +171,26 @@ export class FlowFieldPathfinder {
   }
 
   /**
-   * Returns a normalized unit direction vector (dx, dz) steering from (x, z)
-   * along the shortest navigable path toward the goal.
+   * Writes a normalized unit direction vector (dx, dz) steering from (x, z)
+   * along the shortest navigable path into `out` — zero heap allocations per zombie.
    */
-  public getDirection(x: number, z: number): { dx: number; dz: number; reachable: boolean } {
-    const { c, r } = this.worldToCell(x, z);
+  public getDirectionInto(x: number, z: number, out: FlowDirection): FlowDirection {
+    const c = Math.max(0, Math.min(this.cols - 1, Math.floor((x - this.minX) / this.cellSize)));
+    const r = Math.max(0, Math.min(this.rows - 1, Math.floor((z - this.minZ) / this.cellSize)));
     const cols = this.cols;
     const rows = this.rows;
     let bestC = c;
     let bestR = r;
-    let bestD = this.dist[r * cols + c];
-    if (bestD === -1) bestD = 999999;
+    const curDist = this.dist[r * cols + c];
+    let bestD = curDist === -1 ? 999999 : curDist;
 
-    const dirs = [
-      [-1, 0],
-      [1, 0],
-      [0, -1],
-      [0, 1],
-      [-1, -1],
-      [1, -1],
-      [-1, 1],
-      [1, 1],
-    ];
-
-    for (const [dc, dr] of dirs) {
+    for (let i = 0; i < 8; i++) {
+      const dc = NEIGHBOR_DIRS[i][0];
+      const dr = NEIGHBOR_DIRS[i][1];
       const nc = c + dc;
       const nr = r + dr;
       if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
-      // Disallow diagonal corner cutting
-      if (dc !== 0 && dr !== 0) {
-        if (this.isBlocked(c + dc, r) || this.isBlocked(c, r + dr)) continue;
-      }
+      if (dc !== 0 && dr !== 0 && (this.isBlocked(c + dc, r) || this.isBlocked(c, r + dr))) continue;
       const d = this.dist[nr * cols + nc];
       if (d !== -1 && d < bestD) {
         bestD = d;
@@ -193,11 +199,12 @@ export class FlowFieldPathfinder {
       }
     }
 
-    const curDist = this.dist[r * cols + c];
     if (curDist !== -1 && curDist < 999999) {
       let gx = 0;
       let gz = 0;
-      for (const [dc, dr] of dirs) {
+      for (let i = 0; i < 8; i++) {
+        const dc = NEIGHBOR_DIRS[i][0];
+        const dr = NEIGHBOR_DIRS[i][1];
         const nc = c + dc;
         const nr = r + dr;
         if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
@@ -215,30 +222,47 @@ export class FlowFieldPathfinder {
       if (gLen > 0.001) {
         const ndx = gx / gLen;
         const ndz = gz / gLen;
-        // Guard against symmetric tie-cancellation pointing straight into a wall behind/ahead
         const probeBlocked = this.isWorldBlocked(x + ndx * this.cellSize * 0.65, z + ndz * this.cellSize * 0.65);
-        // Guard against symmetric ridge ties (north/south equal distance cancelling gz to 0)
         const tiesAxis = (Math.abs(ndz) < 0.08 && bestR !== r) || (Math.abs(ndx) < 0.08 && bestC !== c);
         if (!probeBlocked && !tiesAxis && Math.abs(ndz) + Math.abs(ndx) > 0.5) {
           const btx = this.minX + (bestC + 0.5) * this.cellSize - x;
           const btz = this.minZ + (bestR + 0.5) * this.cellSize - z;
           const bLen = Math.hypot(btx, btz) || 1;
-          const dot = (ndx * btx + ndz * btz) / bLen;
-          if (dot > 0.86) {
-            return { dx: ndx, dz: ndz, reachable: true };
+          if ((ndx * btx + ndz * btz) / bLen > 0.86) {
+            out.dx = ndx;
+            out.dz = ndz;
+            out.reachable = true;
+            return out;
           }
         }
       }
     }
 
-    if (bestD === 999999) return { dx: 0, dz: 0, reachable: false };
+    if (bestD === 999999) {
+      out.dx = 0;
+      out.dz = 0;
+      out.reachable = false;
+      return out;
+    }
     const tx = this.minX + (bestC + 0.5) * this.cellSize;
     const tz = this.minZ + (bestR + 0.5) * this.cellSize;
     const vx = tx - x;
     const vz = tz - z;
     const len = Math.hypot(vx, vz);
-    if (len < 0.001) return { dx: 0, dz: 0, reachable: true };
-    return { dx: vx / len, dz: vz / len, reachable: true };
+    if (len < 0.001) {
+      out.dx = 0;
+      out.dz = 0;
+      out.reachable = true;
+      return out;
+    }
+    out.dx = vx / len;
+    out.dz = vz / len;
+    out.reachable = true;
+    return out;
+  }
+
+  public getDirection(x: number, z: number): FlowDirection {
+    return this.getDirectionInto(x, z, { dx: 0, dz: 0, reachable: false });
   }
 
   public getDistanceAt(x: number, z: number): number {

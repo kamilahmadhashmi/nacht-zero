@@ -28,6 +28,7 @@ export class AssetLibrary {
   private readonly loader = new GLTFLoader();
   private readonly zombieAssets = new Map<string, LoadedZombieAsset>();
   private readonly weaponAssets = new Map<string, THREE.Object3D>();
+  private readonly papMatCache = new Map<number, THREE.MeshStandardMaterial>();
   private loadPromise: Promise<void> | null = null;
   public ready = false;
 
@@ -165,7 +166,7 @@ export class AssetLibrary {
   public cloneZombie(
     archetype: ZombieArchetype,
     variantSeed: number,
-    mapId: MapId = 'kalten'
+    _mapId: MapId = 'depot'
   ): {
     root: THREE.Group;
     clips: THREE.AnimationClip[];
@@ -191,11 +192,9 @@ export class AssetLibrary {
       // Alternate fast runner & exposed-ribcage Rotten sprinter!
       key = variantSeed % 2 === 0 ? 'rotten' : 'runner';
     } else {
-      // Rich bloody horror horde mix tailored to each map!
-      const kaltenPool = ['rotten', 'soldier', 'nurse', 'woman', 'soldier', 'walker', 'office', 'prisoner'];
+      // Rich bloody horror horde mix
       const depotPool = ['rotten', 'worker', 'prisoner', 'nurse', 'woman', 'walker', 'office', 'soldier'];
-      const pool = mapId === 'kalten' ? kaltenPool : depotPool;
-      key = pool[variantSeed % pool.length];
+      key = depotPool[variantSeed % depotPool.length];
     }
 
     const asset = this.zombieAssets.get(key) ?? this.zombieAssets.get('soldier') ?? this.zombieAssets.get('walker');
@@ -283,15 +282,20 @@ export class AssetLibrary {
 
     const clone = base.clone(true);
     if (upgraded) {
+      let papMat = this.papMatCache.get(papColor);
+      if (!papMat) {
+        papMat = new THREE.MeshStandardMaterial({
+          map: papCamoTex,
+          emissive: new THREE.Color(papColor),
+          emissiveIntensity: 0.55,
+          roughness: 0.25,
+          metalness: 0.85,
+        });
+        this.papMatCache.set(papColor, papMat);
+      }
       clone.traverse((obj) => {
         if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
-          obj.material = new THREE.MeshStandardMaterial({
-            map: papCamoTex,
-            emissive: new THREE.Color(papColor),
-            emissiveIntensity: 0.55,
-            roughness: 0.25,
-            metalness: 0.85,
-          });
+          obj.material = papMat;
         }
       });
     }

@@ -2,9 +2,11 @@ export type GamePhase = 'menu' | 'playing' | 'paused' | 'reviving' | 'gameover';
 
 export type DifficultyId = 'recruit' | 'soldier' | 'nightmare';
 
-export type MapId = 'kalten' | 'depot';
+export type MapId = 'depot';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
+
+export type VisualStyle = 'ps2' | 'modern';
 
 export type WeaponId =
   | 'ironhand'
@@ -100,6 +102,7 @@ export interface GameSettings {
   musicVolume: number;
   muted: boolean;
   graphics: GraphicsQuality;
+  visualStyle: VisualStyle;
   showCrosshair: boolean;
   reducedMotion: boolean;
   difficulty: DifficultyId;
@@ -177,6 +180,9 @@ export interface GameHudState {
   zoneName: string;
   pointerLocked: boolean;
   isNewHighScore: boolean;
+  coopCount?: number;
+  isDowned?: boolean;
+  bleedoutTimer?: number;
 }
 
 export interface AABB {

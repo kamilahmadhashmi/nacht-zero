@@ -211,6 +211,40 @@ export class TextureFactory {
 
   private upgradeWithPolyHavenTextures(): void {
     const loader = new THREE.TextureLoader();
+    const basePromiseCache = new Map<string, Promise<THREE.Texture>>();
+
+    const loadShared = (url: string): Promise<THREE.Texture> => {
+      let p = basePromiseCache.get(url);
+      if (!p) {
+        p = loader.loadAsync(url);
+        basePromiseCache.set(url, p);
+      }
+      return p;
+    };
+
+    const cfgClone = (base: THREE.Texture, repX: number, repY: number, srgb: boolean): THREE.Texture => {
+      // Share underlying decoded image/source so concrete_dark consumes 1x GPU VRAM instead of 3x!
+      const tex = base.repeat.x === repX && base.repeat.y === repY ? base : base.clone();
+      if (tex !== base) tex.needsUpdate = true;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repX, repY);
+      tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      tex.anisotropy = 4;
+      this.ownedTextures.push(tex);
+      return tex;
+    };
+
+    const releaseIfUnused = (oldTex: THREE.Texture | null, kept: Set<THREE.Texture>): void => {
+      if (!oldTex || kept.has(oldTex)) return;
+      for (const m of this.ownedMaterials) {
+        if (m instanceof THREE.MeshStandardMaterial) {
+          if (m.map === oldTex || m.normalMap === oldTex || m.roughnessMap === oldTex) return;
+        }
+      }
+      oldTex.dispose();
+    };
+
     const loadSet = (
       base: string,
       mat: THREE.MeshStandardMaterial,
@@ -219,34 +253,37 @@ export class TextureFactory {
       normalScale = 1.0,
       tint?: number
     ): void => {
-      const cfg = (tex: THREE.Texture, srgb: boolean): THREE.Texture => {
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.repeat.set(repX, repY);
-        tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-        tex.anisotropy = 4;
-        tex.needsUpdate = true;
-        this.ownedTextures.push(tex);
-        return tex;
-      };
-      loader.load(`./textures/${base}_diff.jpg`, (t) => {
-        mat.map = cfg(t, true);
-        if (tint !== undefined) mat.color.setHex(tint);
-        mat.needsUpdate = true;
-      });
-      loader.load(`./textures/${base}_norm.jpg`, (t) => {
-        mat.normalMap = cfg(t, false);
-        mat.normalScale.set(normalScale, normalScale);
-        mat.needsUpdate = true;
-      });
-      loader.load(`./textures/${base}_rough.jpg`, (t) => {
-        mat.roughnessMap = cfg(t, false);
-        mat.roughness = 1.0;
-        mat.needsUpdate = true;
-      });
+      const kept = new Set<THREE.Texture>([this.papCamoTex, this.glowSpriteTex, this.smokeSpriteTex]);
+      void loadShared(`./textures/${base}_diff.jpg`)
+        .then((t) => {
+          const prev = mat.map;
+          mat.map = cfgClone(t, repX, repY, true);
+          if (tint !== undefined) mat.color.setHex(tint);
+          mat.needsUpdate = true;
+          releaseIfUnused(prev, kept);
+        })
+        .catch(() => {});
+      void loadShared(`./textures/${base}_norm.jpg`)
+        .then((t) => {
+          const prev = mat.normalMap;
+          mat.normalMap = cfgClone(t, repX, repY, false);
+          mat.normalScale.set(normalScale, normalScale);
+          mat.needsUpdate = true;
+          releaseIfUnused(prev, kept);
+        })
+        .catch(() => {});
+      void loadShared(`./textures/${base}_rough.jpg`)
+        .then((t) => {
+          const prev = mat.roughnessMap;
+          mat.roughnessMap = cfgClone(t, repX, repY, false);
+          mat.roughness = 1.0;
+          mat.needsUpdate = true;
+          releaseIfUnused(prev, kept);
+        })
+        .catch(() => {});
     };
 
-    // Photoscanned 1K CC0 Poly Haven bunker palette (authentic gritty concrete, brick, timber, mud!)
+    // Photoscanned CC0 Poly Haven bunker palette (authentic gritty concrete, brick, timber, mud!)
     loadSet('concrete_wall', this.concreteWall, 1.5, 1.2, 1.55, 0x8d9399);
     loadSet('concrete_dark', this.darkConcreteWall, 1.4, 1.4, 1.45, 0x767d85);
     loadSet('concrete_dark', this.concreteFloor, 3.6, 3.6, 1.25, 0x6e7378);
@@ -350,7 +387,7 @@ export class TextureFactory {
     return tex;
   }
 
-  public makeMedkitWallTexture(cost = 100): THREE.CanvasTexture {
+  public makeMedkitWallTexture(cost = 50): THREE.CanvasTexture {
     const [c, ctx] = makeCanvas(512, 256);
     ctx.clearRect(0, 0, 512, 256);
 
@@ -379,6 +416,71 @@ export class TextureFactory {
     ctx.font = 'bold 30px "Barlow Condensed", "Arial Narrow", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('HEALTH KIT [H]', 256, 52);
+    ctx.fillStyle = 'rgba(252, 211, 77, 0.95)';
+    ctx.font = 'bold 28px ui-monospace, monospace';
+    ctx.fillText(`${cost} PTS`, 256, 228);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.ownedTextures.push(tex);
+    return tex;
+  }
+
+  public makeGrenadeWallTexture(cost = 50): THREE.CanvasTexture {
+    const [c, ctx] = makeCanvas(512, 256);
+    ctx.clearRect(0, 0, 512, 256);
+
+    const g = ctx.createRadialGradient(256, 128, 18, 256, 128, 210);
+    g.addColorStop(0, 'rgba(245, 158, 11, 0.22)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 256);
+
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.96)';
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.2)';
+    ctx.lineWidth = 5;
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = 'rgba(245, 158, 11, 0.85)';
+    ctx.shadowBlur = 14;
+
+    // Pineapple frag body silhouette
+    ctx.beginPath();
+    ctx.ellipse(256, 134, 42, 52, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Waffle grid lines inside grenade silhouette
+    ctx.lineWidth = 3;
+    for (const dy of [-22, 0, 22]) {
+      ctx.beginPath();
+      ctx.moveTo(218, 134 + dy);
+      ctx.lineTo(294, 134 + dy);
+      ctx.stroke();
+    }
+    for (const dx of [-16, 16]) {
+      ctx.beginPath();
+      ctx.moveTo(256 + dx, 86);
+      ctx.lineTo(256 + dx, 182);
+      ctx.stroke();
+    }
+
+    // Fuze head, safety spoon & pull ring
+    ctx.lineWidth = 5;
+    ctx.strokeRect(240, 68, 32, 16);
+    ctx.beginPath();
+    ctx.moveTo(272, 74);
+    ctx.lineTo(308, 92);
+    ctx.lineTo(306, 154);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(222, 78, 13, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+    ctx.font = 'bold 30px "Barlow Condensed", "Arial Narrow", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('FRAG GRENADE [G]', 256, 46);
     ctx.fillStyle = 'rgba(252, 211, 77, 0.95)';
     ctx.font = 'bold 28px ui-monospace, monospace';
     ctx.fillText(`${cost} PTS`, 256, 228);

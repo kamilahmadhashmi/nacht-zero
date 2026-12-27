@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
-import { MEDKIT_COST, PERKS } from '../game/constants';
+import { GRENADE_COST, MEDKIT_COST, PACK_A_PUNCH_COST, PERKS } from '../game/constants';
 import type { AABB, DoorSpec, PerkStationSpec, WallBuySpec, WindowSpec } from '../game/types';
 import type { MapBlueprint } from './MapData';
 import type { TextureFactory } from './TextureFactory';
@@ -91,6 +91,7 @@ export interface BuiltMap {
   windows: BuiltWindow[];
   wallBuys: { spec: WallBuySpec; pos: THREE.Vector3 }[];
   medkitPos: THREE.Vector3;
+  grenadePos: THREE.Vector3;
   perkMachines: BuiltPerkMachine[];
   lights: BuiltLight[];
   mysteryBox: BuiltMysteryBox;
@@ -98,6 +99,7 @@ export interface BuiltMap {
   powerSwitch: BuiltPowerSwitch;
   trap: BuiltTrap;
   dustPoints: THREE.Points;
+  dispose: () => void;
 }
 
 /**
@@ -107,6 +109,12 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
   const root = new THREE.Group();
   const staticColliders: AABB[] = [];
   const bulletMeshes: THREE.Object3D[] = [];
+  const ownedGeos: THREE.BufferGeometry[] = [];
+  const ownedMats: THREE.Material[] = [];
+  const ownedTextures: THREE.Texture[] = [];
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => { ownedGeos.push(g); return g; };
+  const trackMat = <T extends THREE.Material>(m: T): T => { ownedMats.push(m); return m; };
+  const trackTex = <T extends THREE.Texture>(t: T): T => { ownedTextures.push(t); return t; };
 
   // 1) Floors & Ceilings
   for (const f of blueprint.floors) {
@@ -125,11 +133,12 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
       ceil.position.set(f.x, f.ceilingY ?? 4.6, f.z);
       root.add(ceil);
 
-      // Exposed industrial ceiling steel rafters for depth
+      // Exposed industrial ceiling steel rafters (shared geometry per floor patch!)
       const beamCount = Math.max(2, Math.floor(f.d / 4.5));
+      const beamGeo = trackGeo(new THREE.BoxGeometry(f.w, 0.24, 0.22));
       for (let i = 0; i < beamCount; i++) {
         const bz = f.z - f.d / 2 + ((i + 0.5) / beamCount) * f.d;
-        const beam = new THREE.Mesh(new THREE.BoxGeometry(f.w, 0.24, 0.22), tex.steelPlate);
+        const beam = new THREE.Mesh(beamGeo, tex.steelPlate);
         beam.position.set(f.x, (f.ceilingY ?? 4.6) - 0.14, bz);
         root.add(beam);
       }
@@ -216,7 +225,7 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
   // 4) Barricaded Exterior Windows (4 wooden planks + eerie moonlit silhouette backlight + god-ray shafts!)
   const windows: BuiltWindow[] = [];
   const winGlowMat = new THREE.MeshBasicMaterial({
-    color: blueprint.id === 'kalten' ? 0x4b7cb5 : 0x9b5a3a,
+    color: 0x9b5a3a,
     transparent: true,
     opacity: 0.32,
     side: THREE.DoubleSide,
@@ -246,7 +255,7 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
 
   const rayMat = new THREE.MeshBasicMaterial({
     map: rayTex,
-    color: blueprint.id === 'kalten' ? 0x7cb4ff : 0xff9b66,
+    color: 0xff9b66,
     transparent: true,
     opacity: 0.14,
     side: THREE.DoubleSide,
@@ -302,7 +311,7 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     wallBuys.push({ spec: wb, pos: new THREE.Vector3(wb.x, wb.y, wb.z) });
   }
 
-  // 5b) Health Kit Chalk Wall-Buy (100 PTS)
+  // 5b) Health Kit Chalk Wall-Buy (50 PTS)
   const mw = blueprint.medkitWallBuy;
   const medkitTex = tex.makeMedkitWallTexture(MEDKIT_COST);
   const medkitMat = new THREE.MeshBasicMaterial({
@@ -316,6 +325,21 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
   medkitPlane.rotation.y = mw.rotY;
   root.add(medkitPlane);
   const medkitPos = new THREE.Vector3(mw.x, mw.y, mw.z);
+
+  // 5c) Frag Grenade Chalk Wall-Buy right beside Health Kit (50 PTS, max 5)
+  const gw = blueprint.grenadeWallBuy;
+  const grenadeTex = tex.makeGrenadeWallTexture(GRENADE_COST);
+  const grenadeMat = new THREE.MeshBasicMaterial({
+    map: grenadeTex,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const grenadePlane = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.78), grenadeMat);
+  grenadePlane.position.set(gw.x, gw.y, gw.z);
+  grenadePlane.rotation.y = gw.rotY;
+  root.add(grenadePlane);
+  const grenadePos = new THREE.Vector3(gw.x, gw.y, gw.z);
 
   // 6) Perk Machines (5 distinct glowing cabinets)
   const perkMachines: BuiltPerkMachine[] = [];
@@ -432,7 +456,7 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
 
   const papSign = new THREE.Mesh(
     new THREE.PlaneGeometry(1.75, 0.56),
-    new THREE.MeshBasicMaterial({ map: tex.makeStencilSign('FORGE Mk-II', 'UPGRADE 5000', '#0c1220', '#38bdf8') })
+    new THREE.MeshBasicMaterial({ map: tex.makeStencilSign('FORGE Mk-II', `UPGRADE ${PACK_A_PUNCH_COST}`, '#0c1220', '#38bdf8') })
   );
   papSign.position.set(0, 2.55, 0.58);
   papGroup.add(papSign);
@@ -578,35 +602,38 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
   arcGroup.visible = false;
   root.add(arcGroup);
 
-  // 11) Hanging Lamps & Dynamic Lighting
+  // 11) Hanging Lamps & Dynamic Lighting (shared fixture geometries!)
   const lights: BuiltLight[] = [];
+  const bulbGeo = trackGeo(new THREE.SphereGeometry(0.14, 8, 8));
+  const shadeGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.34, 0.22, 10, 1, true));
+  const rodGeo = trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.52, 6));
   for (let i = 0; i < blueprint.lights.length; i++) {
     const ls = blueprint.lights[i];
     const pl = new THREE.PointLight(ls.color, ls.intensity, ls.distance, 1.25);
     pl.position.set(ls.x, ls.y, ls.z);
     root.add(pl);
 
-    const bulbMat = new THREE.MeshBasicMaterial({ color: ls.color });
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), bulbMat);
+    const bulbMat = trackMat(new THREE.MeshBasicMaterial({ color: ls.color }));
+    const bulb = new THREE.Mesh(bulbGeo, bulbMat);
     bulb.position.set(ls.x, ls.y + 0.08, ls.z);
     root.add(bulb);
 
     // Industrial hanging cage shade + ceiling drop rod
-    const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.34, 0.22, 10, 1, true), tex.steelPlate);
+    const shade = new THREE.Mesh(shadeGeo, tex.steelPlate);
     shade.position.set(ls.x, ls.y + 0.24, ls.z);
     root.add(shade);
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.52, 6), tex.steelPlate);
+    const rod = new THREE.Mesh(rodGeo, tex.steelPlate);
     rod.position.set(ls.x, ls.y + 0.52, ls.z);
     root.add(rod);
 
-    const haloMat = new THREE.SpriteMaterial({
+    const haloMat = trackMat(new THREE.SpriteMaterial({
       map: tex.glowSpriteTex,
       color: ls.color,
       transparent: true,
       opacity: 0.55,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-    });
+    }));
     const halo = new THREE.Sprite(haloMat);
     halo.position.set(ls.x, ls.y, ls.z);
     halo.scale.setScalar(2.4);
@@ -627,10 +654,10 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
 
   // 12) Stenciled Bunker Signage
   for (const s of blueprint.signs) {
-    const signTex = tex.makeStencilSign(s.text, s.subtext, '#15171a', s.accent ?? '#d97706');
+    const signTex = trackTex(tex.makeStencilSign(s.text, s.subtext, '#15171a', s.accent ?? '#d97706'));
     const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(s.w ?? 2.6, s.h ?? 0.8),
-      new THREE.MeshBasicMaterial({ map: signTex })
+      trackGeo(new THREE.PlaneGeometry(s.w ?? 2.6, s.h ?? 0.8)),
+      trackMat(new THREE.MeshBasicMaterial({ map: signTex }))
     );
     sign.position.set(s.x, s.y, s.z);
     sign.rotation.y = s.rotY;
@@ -661,16 +688,10 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
   root.add(dustPoints);
 
   // 14) Instanced Environmental Storytelling Props (1 draw call per prop type!)
-  const drumPositions = blueprint.id === 'kalten'
-    ? [
-        { x: -6.8, z: 6.4 }, { x: -6.1, z: 6.9 }, { x: 6.9, z: -6.4 },
-        { x: 10.6, z: -8.2 }, { x: 11.4, z: -7.6 }, { x: 20.6, z: -1.4 },
-        { x: -9.8, z: -19.2 }, { x: -9.1, z: -20.1 }, { x: 16.5, z: -23.8 },
-      ]
-    : [
-        { x: -9.5, z: -5.4 }, { x: -8.6, z: -5.8 }, { x: 9.5, z: -5.4 },
-        { x: -14.6, z: -18.5 }, { x: -13.9, z: -19.4 }, { x: 14.8, z: -19.5 },
-      ];
+  const drumPositions = [
+    { x: -9.5, z: -5.4 }, { x: -8.6, z: -5.8 }, { x: 9.5, z: -5.4 },
+    { x: -14.6, z: -18.5 }, { x: -13.9, z: -19.4 }, { x: 14.8, z: -19.5 },
+  ];
   const drumGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.96, 12);
   const drumMat = new THREE.MeshStandardMaterial({ color: 0x6b281c, roughness: 0.62, metalness: 0.58 });
   const drumInst = new THREE.InstancedMesh(drumGeo, drumMat, drumPositions.length);
@@ -688,17 +709,18 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
   root.add(drumInst);
   bulletMeshes.push(drumInst);
 
-  // Subtle decorative crates near corners
-  const crateSpots = blueprint.id === 'kalten'
-    ? [{ x: 6.4, z: 6.5 }, { x: 11.4, z: -8.5 }, { x: -6.5, z: -18 }]
-    : [{ x: -9.2, z: -4.2 }, { x: 9.2, z: -4.2 }, { x: -12, z: -20 }];
-  for (const cs of crateSpots) {
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 1.1), tex.woodPlankMat);
-    crate.position.set(cs.x, 0.55, cs.z);
-    crate.rotation.y = 0.25;
-    crate.castShadow = true;
-    root.add(crate);
-    bulletMeshes.push(crate);
+  // Subtle decorative crates near corners (instanced to 1 draw call!)
+  const crateSpots = [{ x: -9.2, z: -4.2 }, { x: 9.2, z: -4.2 }, { x: -12, z: -20 }];
+  const crateGeo = trackGeo(new THREE.BoxGeometry(1.1, 1.1, 1.1));
+  const crateInst = new THREE.InstancedMesh(crateGeo, tex.woodPlankMat, crateSpots.length);
+  crateInst.castShadow = true;
+  crateInst.receiveShadow = true;
+  crateSpots.forEach((cs, idx) => {
+    dummy.position.set(cs.x, 0.55, cs.z);
+    dummy.rotation.set(0, 0.25, 0);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    crateInst.setMatrixAt(idx, dummy.matrix);
     staticColliders.push({
       minX: cs.x - 0.58,
       maxX: cs.x + 0.58,
@@ -707,7 +729,15 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
       minZ: cs.z - 0.58,
       maxZ: cs.z + 0.58,
     });
-  }
+  });
+  crateInst.instanceMatrix.needsUpdate = true;
+  root.add(crateInst);
+  bulletMeshes.push(crateInst);
+
+  // Track rayTex/rayMat/winGlowMat/wall-buy/perk/drum/pap/dust/trap materials for clean map disposal
+  ownedTextures.push(rayTex);
+  ownedMats.push(winGlowMat, rayMat, beamMat, papCoreMat, statusMat, tipMat, arcMat, arcCoreMat, dustMat, drumMat);
+  ownedGeos.push(drumGeo, dustGeo, railGeo, collarGeo, tipGeo, sheathGeo, coreGeo);
 
   // Bake `three-mesh-bvh` bounding trees on static bullet-testable meshes for O(log N) raycasts
   for (const bm of bulletMeshes) {
@@ -719,6 +749,65 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     }
   }
 
+  // Collect any remaining per-map geometries & per-map materials created on child meshes
+  // (without touching shared TextureFactory materials!)
+  const sharedTexFactoryMats = new Set<THREE.Material>([
+    tex.concreteWall,
+    tex.darkConcreteWall,
+    tex.concreteFloor,
+    tex.ceilingMat,
+    tex.brickWall,
+    tex.trenchGround,
+    tex.steelPlate,
+    tex.blastDoorMat,
+    tex.woodPlankMat,
+    tex.sandbagMat,
+    tex.debrisMat,
+    tex.crateMat,
+    tex.hazardMat,
+  ]);
+  const sharedTexFactoryTextures = new Set<THREE.Texture>([
+    tex.papCamoTex,
+    tex.glowSpriteTex,
+    tex.smokeSpriteTex,
+  ]);
+  const dispose = (): void => {
+    const seenGeo = new Set<THREE.BufferGeometry>();
+    const seenMat = new Set<THREE.Material>();
+    const seenTex = new Set<THREE.Texture>();
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Sprite) {
+        const g = (obj as THREE.Mesh).geometry as (THREE.BufferGeometry & { disposeBoundsTree?: () => void }) | undefined;
+        if (g && !seenGeo.has(g)) {
+          seenGeo.add(g);
+          if (typeof g.disposeBoundsTree === 'function') {
+            try { g.disposeBoundsTree(); } catch { /* ignore */ }
+          }
+          g.dispose();
+        }
+        const m = obj.material;
+        const mats = Array.isArray(m) ? m : [m];
+        for (const mat of mats) {
+          if (!mat || seenMat.has(mat) || sharedTexFactoryMats.has(mat)) continue;
+          seenMat.add(mat);
+          const sm = mat as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial | THREE.SpriteMaterial;
+          if (sm.map && !sharedTexFactoryTextures.has(sm.map) && !seenTex.has(sm.map)) {
+            seenTex.add(sm.map);
+            sm.map.dispose();
+          }
+          if ('emissiveMap' in sm && sm.emissiveMap && !sharedTexFactoryTextures.has(sm.emissiveMap) && !seenTex.has(sm.emissiveMap)) {
+            seenTex.add(sm.emissiveMap);
+            sm.emissiveMap.dispose();
+          }
+          mat.dispose();
+        }
+      }
+    });
+    for (const g of ownedGeos) { if (!seenGeo.has(g)) { seenGeo.add(g); g.dispose(); } }
+    for (const m of ownedMats) { if (!seenMat.has(m) && !sharedTexFactoryMats.has(m)) { seenMat.add(m); m.dispose(); } }
+    for (const t of ownedTextures) { if (!seenTex.has(t) && !sharedTexFactoryTextures.has(t)) { seenTex.add(t); t.dispose(); } }
+  };
+
   return {
     root,
     staticColliders,
@@ -727,6 +816,7 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     windows,
     wallBuys,
     medkitPos,
+    grenadePos,
     perkMachines,
     lights,
     mysteryBox: {
@@ -758,5 +848,6 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
       cooldown: 0,
     },
     dustPoints,
+    dispose,
   };
 }

@@ -1,4 +1,4 @@
-import nipplejs from 'nipplejs';
+import type nipplejs from 'nipplejs';
 
 export interface TouchControlCallbacks {
   onMove: (x: number, y: number) => void;
@@ -11,7 +11,8 @@ export interface TouchControlCallbacks {
 
 /**
  * Responsive touch twin-stick FPS controls built on `nipplejs` (MIT).
- * Automatically hides on desktop pointer devices and activates on touch viewports.
+ * Lazily imports `nipplejs` only on touch-first devices so desktop laptops
+ * download and parse zero touch-control library code.
  */
 export class TouchControls {
   private readonly root: HTMLDivElement;
@@ -20,6 +21,7 @@ export class TouchControls {
   private lastLookX = 0;
   private lastLookY = 0;
   private readonly enabled: boolean;
+  private disposed = false;
 
   constructor(container: HTMLElement, cb: TouchControlCallbacks) {
     // Strictly show touch twin-stick controls only on genuine touch-first devices (never desktop PCs with mice)
@@ -54,20 +56,23 @@ export class TouchControls {
     this.root.append(stickZone, lookZone, btnCol);
     container.appendChild(this.root);
 
-    this.manager = nipplejs.create({
-      zone: stickZone,
-      mode: 'static',
-      position: { left: '72px', bottom: '72px' },
-      size: 104,
-      color: '#ece7dc',
-    });
+    void import('nipplejs').then(({ default: nipplejs }) => {
+      if (this.disposed) return;
+      this.manager = nipplejs.create({
+        zone: stickZone,
+        mode: 'static',
+        position: { left: '72px', bottom: '72px' },
+        size: 104,
+        color: '#ece7dc',
+      });
 
-    this.manager.on('move', (evt) => {
-      const vec = evt.data?.vector;
-      if (!vec) return;
-      cb.onMove(vec.x, vec.y);
+      this.manager.on('move', (evt) => {
+        const vec = evt.data?.vector;
+        if (!vec) return;
+        cb.onMove(vec.x, vec.y);
+      });
+      this.manager.on('end', () => cb.onMove(0, 0));
     });
-    this.manager.on('end', () => cb.onMove(0, 0));
 
     lookZone.addEventListener('touchstart', (e) => {
       if (this.lookTouchId !== null || e.changedTouches.length === 0) return;
@@ -111,6 +116,7 @@ export class TouchControls {
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.manager?.destroy();
     this.root.remove();
   }

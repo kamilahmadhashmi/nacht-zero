@@ -17,7 +17,7 @@ import {
 } from '../src/game/constants';
 import { sanitizeSettings } from '../src/game/storage';
 import { sampleVaultPose } from '../src/game/ZombieModels';
-import { ASHEN_DEPOT, OUTPOST_KALTEN } from '../src/world/MapData';
+import { ASHEN_DEPOT } from '../src/world/MapData';
 import { FlowFieldPathfinder } from '../src/world/Pathfinder';
 
 describe('FlowFieldPathfinder', () => {
@@ -132,7 +132,7 @@ describe('Settings Sanitization', () => {
 });
 
 describe('Map Blueprints Structural Integrity', () => {
-  for (const map of [OUTPOST_KALTEN, ASHEN_DEPOT]) {
+  for (const map of [ASHEN_DEPOT]) {
     it(`${map.name} keeps all interactables inside bounds and has walkable path from spawn`, () => {
       const { minX, maxX, minZ, maxZ } = map.bounds;
       expect(map.spawn.x).toBeGreaterThan(minX);
@@ -147,6 +147,16 @@ describe('Map Blueprints Structural Integrity', () => {
       expect(map.medkitWallBuy.x).toBeLessThan(maxX);
       expect(map.medkitWallBuy.z).toBeGreaterThan(minZ);
       expect(map.medkitWallBuy.z).toBeLessThan(maxZ);
+      expect(map.grenadeWallBuy.x).toBeGreaterThan(minX);
+      expect(map.grenadeWallBuy.x).toBeLessThan(maxX);
+      expect(map.grenadeWallBuy.z).toBeGreaterThan(minZ);
+      expect(map.grenadeWallBuy.z).toBeLessThan(maxZ);
+      const medToGrenade = Math.hypot(
+        map.medkitWallBuy.x - map.grenadeWallBuy.x,
+        map.medkitWallBuy.z - map.grenadeWallBuy.z
+      );
+      expect(medToGrenade).toBeGreaterThanOrEqual(1.5);
+      expect(medToGrenade).toBeLessThanOrEqual(2.5);
       const wallIds = new Set(map.wallBuys.map((wb) => wb.weaponId));
       for (const id of Object.keys(WEAPONS) as (keyof typeof WEAPONS)[]) {
         expect(wallIds.has(id)).toBe(true);

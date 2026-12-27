@@ -1,6 +1,6 @@
-import { PERKS, WEAPONS } from '../game/constants';
+import { MAX_GRENADES, PERKS, WEAPONS } from '../game/constants';
 import { loadLeaderboard, saveSettings } from '../game/storage';
-import type { DifficultyId, GameHudState, GameSettings, GraphicsQuality, MapId, PowerUpType } from '../game/types';
+import type { DifficultyId, GameHudState, GameSettings, GraphicsQuality, MapId, PowerUpType, VisualStyle } from '../game/types';
 
 export interface HudCallbacks {
   onDeploy: () => void;
@@ -76,9 +76,30 @@ export class HudController {
 
   private lastPerkKey = '';
   private lastPopupKey = '';
+  private lastPowerUpsKey = '';
   private lastRound = -1;
   private lastGrenades = -1;
   private lastMedkits = -1;
+  private lastZone = '';
+  private lastPowerOn: boolean | null = null;
+  private lastFps = -1;
+  private lastHpPct = -1;
+  private lastHpText = -1;
+  private lastPoints = -1;
+  private lastRemaining = -1;
+  private lastWeaponKey = '';
+  private lastAmmoKey = '';
+  private lastSecKey = '';
+  private lastSpreadPx = -1;
+  private lastStaminaPct = -1;
+  private lastBannerKey = '';
+  private lastInteractKey = '';
+  private lastReloadPct = -1;
+  private lastDmgVig = '';
+  private lastHealVig = '';
+  private lastNukeVig = '';
+  private lastHmAlpha = '';
+  private lastHmCol = '';
 
   constructor(initialSettings: GameSettings, cb: HudCallbacks) {
     this.settings = { ...initialSettings };
@@ -191,6 +212,13 @@ export class HudController {
       this.cb.onSettingsChange(this.settings);
     });
 
+    const styleSel = document.getElementById('set-style') as HTMLSelectElement | null;
+    styleSel?.addEventListener('change', () => {
+      this.settings.visualStyle = styleSel.value as VisualStyle;
+      saveSettings(this.settings);
+      this.cb.onSettingsChange(this.settings);
+    });
+
     const bindCheck = (id: string, key: 'muted' | 'invertY' | 'showCrosshair' | 'reducedMotion'): void => {
       const cb = document.getElementById(id) as HTMLInputElement;
       cb.addEventListener('change', () => {
@@ -228,6 +256,8 @@ export class HudController {
     setRange('set-amb', this.settings.ambienceVolume, (v) => `${Math.round(v * 100)}%`, 'val-amb');
     setRange('set-ui', this.settings.uiVolume, (v) => `${Math.round(v * 100)}%`, 'val-ui');
     (document.getElementById('set-gfx') as HTMLSelectElement).value = this.settings.graphics;
+    const styleSel = document.getElementById('set-style') as HTMLSelectElement | null;
+    if (styleSel) styleSel.value = this.settings.visualStyle;
     (document.getElementById('set-mute') as HTMLInputElement).checked = this.settings.muted;
     (document.getElementById('set-invert') as HTMLInputElement).checked = this.settings.invertY;
     (document.getElementById('set-crosshair') as HTMLInputElement).checked = this.settings.showCrosshair;
@@ -255,7 +285,7 @@ export class HudController {
       .map(
         (r, i) => `<tr>
           <td>#${i + 1}</td>
-          <td>${r.mapId === 'kalten' ? 'KALTEN' : 'DEPOT'}</td>
+          <td>DEPOT</td>
           <td>${r.difficulty.toUpperCase()}</td>
           <td>${r.round}</td>
           <td>${r.kills}</td>
@@ -275,9 +305,12 @@ export class HudController {
     this.el.pause.classList.toggle('hidden', s.phase !== 'paused');
     this.el.gameover.classList.toggle('hidden', s.phase !== 'gameover');
 
-    this.el.dmgVig.style.opacity = String(s.damageAlpha.toFixed(2));
-    this.el.healVig.style.opacity = String(s.healPulse.toFixed(2));
-    this.el.nukeFlash.style.opacity = String(s.nukeFlash.toFixed(2));
+    const dmgOp = s.damageAlpha.toFixed(2);
+    if (dmgOp !== this.lastDmgVig) { this.lastDmgVig = dmgOp; this.el.dmgVig.style.opacity = dmgOp; }
+    const healOp = s.healPulse.toFixed(2);
+    if (healOp !== this.lastHealVig) { this.lastHealVig = healOp; this.el.healVig.style.opacity = healOp; }
+    const nukeOp = s.nukeFlash.toFixed(2);
+    if (nukeOp !== this.lastNukeVig) { this.lastNukeVig = nukeOp; this.el.nukeFlash.style.opacity = nukeOp; }
 
     if (s.phase === 'gameover') {
       const acc = s.shotsFired > 0 ? Math.round((s.shotsHit / s.shotsFired) * 100) : 0;
@@ -292,16 +325,23 @@ export class HudController {
 
     if (s.phase !== 'playing' && s.phase !== 'reviving') return;
 
-    this.el.zone.textContent = s.zoneName;
-    this.el.power.textContent = s.powerOn ? 'POWER ON' : 'NO POWER';
-    this.el.power.className = `power-pill ${s.powerOn ? 'on' : 'off'}`;
-    this.el.fps.textContent = `${s.fps} FPS`;
+    const zoneText = s.coopCount && s.coopCount > 1 ? `${s.zoneName} · SQUAD ${s.coopCount}/4` : s.zoneName;
+    if (zoneText !== this.lastZone) { this.lastZone = zoneText; this.el.zone.textContent = zoneText; }
+    if (s.powerOn !== this.lastPowerOn) {
+      this.lastPowerOn = s.powerOn;
+      this.el.power.textContent = s.powerOn ? 'POWER ON' : 'NO POWER';
+      this.el.power.className = `power-pill ${s.powerOn ? 'on' : 'off'}`;
+    }
+    if (s.fps !== this.lastFps) { this.lastFps = s.fps; this.el.fps.textContent = `${s.fps} FPS`; }
 
     // Health bar
-    const hpPct = Math.max(0, Math.min(100, (s.health / s.maxHealth) * 100));
-    this.el.hpFill.style.width = `${hpPct}%`;
-    this.el.hpFill.style.backgroundColor = hpPct < 35 ? '#ef4444' : hpPct < 65 ? '#f59e0b' : '#ece7dc';
-    this.el.hpText.textContent = String(s.health);
+    const hpPct = Math.round(Math.max(0, Math.min(100, (s.health / s.maxHealth) * 100)));
+    if (hpPct !== this.lastHpPct) {
+      this.lastHpPct = hpPct;
+      this.el.hpFill.style.width = `${hpPct}%`;
+      this.el.hpFill.style.backgroundColor = hpPct < 35 ? '#ef4444' : hpPct < 65 ? '#f59e0b' : '#ece7dc';
+    }
+    if (s.health !== this.lastHpText) { this.lastHpText = s.health; this.el.hpText.textContent = String(s.health); }
 
     // Perks
     const perkKey = s.perks.join(',');
@@ -315,54 +355,80 @@ export class HudController {
         .join('');
     }
 
-    // Active Power-Up Timers
+    // Active Power-Up Timers (dirty-checked — zero innerHTML thrash when idle!)
     const activeEntries = (Object.entries(s.activePowerUps) as [PowerUpType, number][]).filter(([, t]) => t > 0);
-    this.el.powerups.innerHTML = activeEntries
-      .map(([type, t]) => {
-        const col = type === 'insta_kill' ? '#ef4444' : '#fbbf24';
-        const lbl = type === 'insta_kill' ? 'INSTA-KILL' : '2× POINTS';
-        return `<span class="powerup-chip" style="border-color:${col};color:${col}">${lbl} ${Math.ceil(t)}S</span>`;
-      })
-      .join('');
+    const puKey = activeEntries.map(([type, t]) => `${type}:${Math.ceil(t)}`).join(',');
+    if (puKey !== this.lastPowerUpsKey) {
+      this.lastPowerUpsKey = puKey;
+      this.el.powerups.innerHTML = activeEntries
+        .map(([type, t]) => {
+          const col = type === 'insta_kill' ? '#ef4444' : '#fbbf24';
+          const lbl = type === 'insta_kill' ? 'INSTA-KILL' : '2× POINTS';
+          return `<span class="powerup-chip" style="border-color:${col};color:${col}">${lbl} ${Math.ceil(t)}S</span>`;
+        })
+        .join('');
+    }
 
-    // Banner
-    this.el.banner.style.opacity = String(s.bannerAlpha.toFixed(2));
-    if (s.bannerText) this.el.bannerTitle.textContent = s.bannerText;
-    this.el.bannerSub.textContent = s.bannerSubtext ?? '';
+    // Banner (prioritize DOWNED bleedout countdown in co-op!)
+    const effectiveBanner = s.isDowned ? 'DOWNED' : s.bannerText;
+    const effectiveSub = s.isDowned
+      ? `BLEEDING OUT · ${Math.ceil(s.bleedoutTimer ?? 0)}S · WAIT FOR REVIVE`
+      : s.bannerSubtext ?? '';
+    const bAlpha = s.isDowned ? '1.00' : s.bannerAlpha.toFixed(2);
+    const bKey = `${bAlpha}|${effectiveBanner ?? ''}|${effectiveSub}`;
+    if (bKey !== this.lastBannerKey) {
+      this.lastBannerKey = bKey;
+      this.el.banner.style.opacity = bAlpha;
+      if (effectiveBanner) this.el.bannerTitle.textContent = effectiveBanner;
+      this.el.bannerSub.textContent = effectiveSub;
+    }
 
     // Crosshair & Hitmarker
     this.el.crosshairWrap.classList.toggle('hidden', !this.settings.showCrosshair || s.isAds);
     const spreadPx = Math.round(6 + s.spreadFactor * 240 + (s.isSprinting ? 10 : 0));
-    this.el.crosshair.style.setProperty('--spread', `${spreadPx}px`);
-    this.el.hitmarker.style.opacity = String(s.hitmarkerAlpha.toFixed(2));
+    if (spreadPx !== this.lastSpreadPx) {
+      this.lastSpreadPx = spreadPx;
+      this.el.crosshair.style.setProperty('--spread', `${spreadPx}px`);
+    }
+    const hmAlpha = s.hitmarkerAlpha.toFixed(2);
+    if (hmAlpha !== this.lastHmAlpha) { this.lastHmAlpha = hmAlpha; this.el.hitmarker.style.opacity = hmAlpha; }
     const hmCol = s.hitmarkerKind === 'headshot' ? '#fbbf24' : s.hitmarkerKind === 'kill' ? '#ef4444' : '#ffffff';
-    this.el.hitmarker.style.setProperty('--hm-color', hmCol);
+    if (hmCol !== this.lastHmCol) { this.lastHmCol = hmCol; this.el.hitmarker.style.setProperty('--hm-color', hmCol); }
 
     // Interact prompt
     if (s.interactPrompt) {
-      this.el.interact.classList.remove('hidden');
-      this.el.interactKey.textContent = s.interactPrompt.key;
-      this.el.interactLabel.textContent = s.interactPrompt.label;
-      this.el.interactSub.textContent = s.interactPrompt.sublabel ?? '';
-      if (s.interactPrompt.cost !== undefined) {
-        this.el.interactCost.textContent = `${s.interactPrompt.cost} PTS`;
-        this.el.interactCost.classList.toggle('unaffordable', !s.interactPrompt.canAfford);
-      } else {
-        this.el.interactCost.textContent = '';
+      const ip = s.interactPrompt;
+      const ipKey = `${ip.id}|${ip.key}|${ip.label}|${ip.sublabel ?? ''}|${ip.cost ?? ''}|${ip.canAfford}`;
+      if (ipKey !== this.lastInteractKey) {
+        this.lastInteractKey = ipKey;
+        this.el.interact.classList.remove('hidden');
+        this.el.interactKey.textContent = ip.key;
+        this.el.interactLabel.textContent = ip.label;
+        this.el.interactSub.textContent = ip.sublabel ?? '';
+        if (ip.cost !== undefined) {
+          this.el.interactCost.textContent = `${ip.cost} PTS`;
+          this.el.interactCost.classList.toggle('unaffordable', !ip.canAfford);
+        } else {
+          this.el.interactCost.textContent = '';
+        }
       }
-    } else {
+    } else if (this.lastInteractKey !== '') {
+      this.lastInteractKey = '';
       this.el.interact.classList.add('hidden');
     }
 
     // Reload bar & pointer lock hint (auto-hide hint when an interact prompt is shown)
     this.el.reloadWrap.classList.toggle('hidden', !s.isReloading);
     if (s.isReloading) {
-      this.el.reloadFill.style.width = `${Math.round(s.reloadProgress * 100)}%`;
+      const rp = Math.round(s.reloadProgress * 100);
+      if (rp !== this.lastReloadPct) { this.lastReloadPct = rp; this.el.reloadFill.style.width = `${rp}%`; }
+    } else {
+      this.lastReloadPct = -1;
     }
     this.el.lockHint.classList.toggle('hidden', s.pointerLocked || s.phase !== 'playing' || Boolean(s.interactPrompt));
 
     // Points & popups
-    this.el.points.textContent = s.points.toLocaleString();
+    if (s.points !== this.lastPoints) { this.lastPoints = s.points; this.el.points.textContent = s.points.toLocaleString(); }
     const popKey = s.popups.map((p) => p.id).join(',');
     if (popKey !== this.lastPopupKey) {
       this.lastPopupKey = popKey;
@@ -377,22 +443,37 @@ export class HudController {
       this.el.tallies.innerHTML = this.renderTallies(s.round);
     }
     this.el.tallies.classList.toggle('flash', s.roundFlash);
-    this.el.remaining.textContent = s.zombiesRemaining > 0 ? `${s.zombiesRemaining} LEFT` : 'CLEAR';
+    if (s.zombiesRemaining !== this.lastRemaining) {
+      this.lastRemaining = s.zombiesRemaining;
+      this.el.remaining.textContent = s.zombiesRemaining > 0 ? `${s.zombiesRemaining} LEFT` : 'CLEAR';
+    }
 
     // Weapon & Ammo
     if (s.activeWeapon) {
       const def = WEAPONS[s.activeWeapon.defId];
-      this.el.weaponName.textContent = s.activeWeapon.upgraded ? def.papName : def.name;
-      this.el.weaponName.classList.toggle('upgraded', s.activeWeapon.upgraded);
-      this.el.ammoMag.textContent = String(s.activeWeapon.mag);
-      this.el.ammoMag.classList.toggle('low', s.activeWeapon.mag <= Math.max(1, Math.floor(def.magSize * 0.25)));
-      this.el.ammoRes.textContent = String(s.activeWeapon.reserve);
+      const wKey = `${s.activeWeapon.defId}|${s.activeWeapon.upgraded}`;
+      if (wKey !== this.lastWeaponKey) {
+        this.lastWeaponKey = wKey;
+        this.el.weaponName.textContent = s.activeWeapon.upgraded ? def.papName : def.name;
+        this.el.weaponName.classList.toggle('upgraded', s.activeWeapon.upgraded);
+      }
+      const aKey = `${s.activeWeapon.mag}|${s.activeWeapon.reserve}|${s.activeWeapon.defId}`;
+      if (aKey !== this.lastAmmoKey) {
+        this.lastAmmoKey = aKey;
+        this.el.ammoMag.textContent = String(s.activeWeapon.mag);
+        this.el.ammoMag.classList.toggle('low', s.activeWeapon.mag <= Math.max(1, Math.floor(def.magSize * 0.25)));
+        this.el.ammoRes.textContent = String(s.activeWeapon.reserve);
+      }
     }
-    if (s.secondaryWeapon) {
-      const sd = WEAPONS[s.secondaryWeapon.defId];
-      this.el.weaponSec.textContent = `[Q] ${s.secondaryWeapon.upgraded ? sd.papName : sd.name}`;
-    } else {
-      this.el.weaponSec.textContent = '';
+    const secKey = s.secondaryWeapon ? `${s.secondaryWeapon.defId}|${s.secondaryWeapon.upgraded}` : '';
+    if (secKey !== this.lastSecKey) {
+      this.lastSecKey = secKey;
+      if (s.secondaryWeapon) {
+        const sd = WEAPONS[s.secondaryWeapon.defId];
+        this.el.weaponSec.textContent = `[Q] ${s.secondaryWeapon.upgraded ? sd.papName : sd.name}`;
+      } else {
+        this.el.weaponSec.textContent = '';
+      }
     }
 
     // Health kits, Grenades & Stamina
@@ -404,12 +485,16 @@ export class HudController {
     if (s.grenades !== this.lastGrenades) {
       this.lastGrenades = s.grenades;
       let html = '';
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < MAX_GRENADES; i++) {
         html += `<span class="nade-pip ${i < s.grenades ? 'filled' : ''}"></span>`;
       }
       this.el.grenades.innerHTML = html;
     }
-    this.el.staminaFill.style.width = `${Math.round(s.stamina * 100)}%`;
+    const stamPct = Math.round(s.stamina * 100);
+    if (stamPct !== this.lastStaminaPct) {
+      this.lastStaminaPct = stamPct;
+      this.el.staminaFill.style.width = `${stamPct}%`;
+    }
   }
 
   private renderTallies(round: number): string {

@@ -4,8 +4,6 @@ import { HudController } from './ui/HudController';
 
 const mount = document.getElementById('canvas-mount')!;
 const initialSettings = loadSettings();
-// Temporarily default to Ashen Depot while Outpost Kalten's button is hidden on the title screen
-if (initialSettings.mapId === 'kalten') initialSettings.mapId = 'depot';
 
 let engine: GameEngine;
 

@@ -147,7 +147,7 @@ const sharedGeo = {
 
 let zombieSpawnSeq = 0;
 
-export function createZombieRig(archetype: ZombieArchetype, mapId: MapId = 'kalten'): ZombieRig {
+export function createZombieRig(archetype: ZombieArchetype, mapId: MapId = 'depot'): ZombieRig {
   zombieSpawnSeq++;
 
   // Prefer REAL gritty horror rigged & animated vinish.dev CC BY 4.0 `.glb` zombies & corrupted hound!

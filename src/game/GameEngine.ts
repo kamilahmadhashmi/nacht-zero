@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { SeparationBehavior, Vehicle, Vector3 as YukaVector3 } from 'yuka';
 import { AudioEngine, type SurfaceType } from '../audio/AudioEngine';
 import { RenderPipeline } from '../render/RenderPipeline';
+import { bindHeightFogToObject, installHeightFogShaderPatch, updateHeightFogUniforms } from '../render/HeightFogShader';
+import { LightningSystem } from '../render/LightningSystem';
 import { TouchControls } from '../ui/TouchControls';
 import {
   BASE_PLAYER_HEALTH,
@@ -13,6 +15,7 @@ import {
   DEFAULT_MEDKITS,
   DIFFICULTIES,
   getLevelFogDensity,
+  GRENADE_COST,
   isFifthRoundFog,
   JUG_PLAYER_HEALTH,
   MAX_GRENADES,
@@ -27,8 +30,20 @@ import {
   PLAYER_RADIUS,
   WEAPONS,
 } from './constants';
-import { CoopManager, type CoopMessage, type CoopRole } from '../net/CoopManager';
+import { CoopManager, type CoopMessage } from '../net/CoopManager';
+import {
+  decodeArchetype,
+  decodeZombieState,
+  encodeArchetype,
+  encodeZombieState,
+  isSquadWiped,
+  pickNearestAliveTarget,
+  round2,
+  type PlayerLifeState,
+  type ZombieNetState,
+} from '../net/CoopProtocol';
 import type RAPIER_TYPES from '@dimforge/rapier3d-compat';
+import { createRealisticGrenadeGroup, disposeGrenadeAssets } from './GrenadeModel';
 import { ParticleSystem } from './ParticleSystem';
 import { PhysicsWorld } from './PhysicsWorld';
 import { recordLeaderboardEntry } from './storage';
@@ -51,7 +66,7 @@ import { assetLibrary } from './AssetLibrary';
 import { createZombieRig, playZombieAnim, sampleVaultPose, type ZombieRig } from './ZombieModels';
 import { buildMap, type BuiltMap, type BuiltWindow } from '../world/MapBuilder';
 import { MAPS, type MapBlueprint } from '../world/MapData';
-import { FlowFieldPathfinder } from '../world/Pathfinder';
+import { FlowFieldPathfinder, type FlowDirection } from '../world/Pathfinder';
 import { TextureFactory } from '../world/TextureFactory';
 
 interface ZombieEntity {
@@ -86,9 +101,14 @@ interface ZombieEntity {
   flankBias: number;
   knockVX: number;
   knockVZ: number;
+  netTargetX?: number;
+  netTargetY?: number;
+  netTargetZ?: number;
+  netTargetYaw?: number;
 }
 
 interface PowerUpEntity {
+  id: number;
   type: PowerUpType;
   mesh: THREE.Group;
   x: number;
@@ -98,8 +118,22 @@ interface PowerUpEntity {
   phase: number;
 }
 
+interface RemoteAvatarEntry {
+  group: THREE.Group;
+  tagMat: THREE.MeshBasicMaterial;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  targetYaw: number;
+  hp: number;
+  weaponId: WeaponId;
+  state: PlayerLifeState;
+  lastSeen: number;
+}
+
 interface GrenadeEntity {
-  mesh: THREE.Mesh;
+  mesh: THREE.Group;
+  fuseSpark: THREE.Mesh;
   body: RAPIER_TYPES.RigidBody | null;
   x: number;
   y: number;
@@ -143,6 +177,9 @@ export class GameEngine {
   private ambientLight: THREE.AmbientLight | null = null;
   private hemiLight: THREE.HemisphereLight | null = null;
   private fogBlend = 0;
+  private lightning!: LightningSystem;
+  private lightningFlash = 0;
+  private glitchPulse = 0;
   private groundFogGroup = new THREE.Group();
   private groundFogSheets: { mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number; speed: number; rotSpeed: number }[] = [];
   private groundFogMat: THREE.MeshBasicMaterial | null = null;
@@ -150,8 +187,16 @@ export class GameEngine {
   private particles!: ParticleSystem;
   private physics!: PhysicsWorld;
   private coop!: CoopManager;
-  private remoteAvatars = new Map<string, { group: THREE.Group; targetX: number; targetY: number; targetZ: number; targetYaw: number }>();
+  private remoteAvatars = new Map<string, RemoteAvatarEntry>();
   private coopPoseAccum = 0;
+  private zsnapAccum = 0;
+  private zsnapSeq = 0;
+  private lastZSnapSeq = 0;
+  private nextPowerUpId = 1;
+  private downed = false;
+  private bleedoutTimer = 0;
+  private reviveHoldTargetId: string | null = null;
+  private reviveHoldProgress = 0;
   private onCoopStatus?: (status: string, code: string | null, isActive: boolean) => void;
   private yukaSepBehavior = new SeparationBehavior();
   private readonly yukaForce = new YukaVector3();
@@ -163,7 +208,7 @@ export class GameEngine {
   private blueprint!: MapBlueprint;
   private builtMap!: BuiltMap;
   private pathfinder!: FlowFieldPathfinder;
-  private currentMapId: MapId = 'kalten';
+  private currentMapId: MapId = 'depot';
 
   private settings: GameSettings;
   private phase: GamePhase = 'menu';
@@ -280,17 +325,37 @@ export class GameEngine {
   private menuTime = 0;
   private worldTime = 0;
   private hudEmitAccum = 0;
+  private menuRenderAccum = 1;
+  private dustAccum = 0;
+  private interactAccum = 0;
+  private needsStaticRender = true;
+  private tabHidden = false;
+  private roundFlashTimer: number | null = null;
   private fpsAccum = 0;
   private fpsFrames = 0;
   private currentFps = 60;
   private disposed = false;
 
-  // Reusable math vectors
+  // Shared geometries & materials for dynamic drops (zero leak!)
+  private readonly powerUpCoreGeo = new THREE.OctahedronGeometry(0.32, 0);
+  private readonly powerUpRingGeo = new THREE.TorusGeometry(0.45, 0.04, 8, 20);
+  private readonly powerUpMats = new Map<PowerUpType, { core: THREE.MeshStandardMaterial; ring: THREE.MeshBasicMaterial }>();
+
+  // Reusable math vectors & structs (zero per-frame/per-shot GC churn!)
+  private readonly coolTint = new THREE.Color(0x5b768f);
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpVec2 = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
+  private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpMuzzle = new THREE.Vector3();
+  private readonly tmpBestHit = new THREE.Vector3();
+  private readonly tmpHeadCenter = new THREE.Vector3();
+  private readonly tmpBodyCenter = new THREE.Vector3();
+  private readonly tmpNormal = new THREE.Vector3();
+  private readonly tmpFlow: FlowDirection = { dx: 0, dz: 0, reachable: false };
   private readonly raycaster = new THREE.Raycaster();
+  private readonly auxRaycaster = new THREE.Raycaster();
 
   constructor(container: HTMLElement, settings: GameSettings, onHudUpdate: (state: GameHudState) => void) {
     this.container = container;
@@ -318,6 +383,9 @@ export class GameEngine {
     this.scene.add(this.camera);
     this.scene.add(this.groundFogGroup);
     this.initGroundFogTexture();
+    installHeightFogShaderPatch();
+    this.lightning = new LightningSystem(this.scene);
+    this.lightning.setThunderCallback((distRatio) => this.audio.playThunder(distRatio));
 
     this.renderer = new THREE.WebGLRenderer({ antialias: settings.graphics !== 'low', powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -331,7 +399,7 @@ export class GameEngine {
     this.renderer.domElement.style.height = '100%';
     container.appendChild(this.renderer.domElement);
 
-    this.pipeline = new RenderPipeline(this.renderer, this.scene, this.camera, settings.graphics);
+    this.pipeline = new RenderPipeline(this.renderer, this.scene, this.camera, settings.graphics, settings.visualStyle);
     this.physics = new PhysicsWorld(this.scene);
     void this.physics.init();
     this.coop = new CoopManager({
@@ -339,12 +407,23 @@ export class GameEngine {
         this.onCoopStatus?.(status, code, role !== 'solo');
       },
       onMessage: (msg, fromId) => this.handleCoopMessage(msg, fromId),
+      onPeerJoin: (peerId) => {
+        if (this.coop.role === 'host') {
+          this.coop.sendTo(peerId, this.buildWelcomeMessage());
+        }
+      },
       onPeerLeave: (id) => {
         const av = this.remoteAvatars.get(id);
         if (av) {
-          this.scene.remove(av.group);
+          this.disposeRemoteAvatar(av);
           this.remoteAvatars.delete(id);
         }
+        if (this.coop.role === 'host' && (this.phase === 'playing' || this.phase === 'reviving')) {
+          this.checkSquadWipe();
+        }
+      },
+      onHostDisconnect: () => {
+        this.handleHostDisconnect();
       },
     });
     this.touchControls = new TouchControls(container, {
@@ -411,11 +490,18 @@ export class GameEngine {
     this.coop.disconnect();
   }
 
-  public getCoopRole(): CoopRole {
-    return this.coop.role;
+  private disposeRemoteAvatar(av: RemoteAvatarEntry): void {
+    this.scene.remove(av.group);
+    av.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
   }
 
-  private getOrCreateRemoteAvatar(id: string): { group: THREE.Group; targetX: number; targetY: number; targetZ: number; targetYaw: number } {
+  private getOrCreateRemoteAvatar(id: string): RemoteAvatarEntry {
     let entry = this.remoteAvatars.get(id);
     if (entry) return entry;
     const g = new THREE.Group();
@@ -443,77 +529,517 @@ export class GameEngine {
     );
     gun.position.set(0.24, 1.15, -0.34);
     g.add(gun);
-    // Subtle friendly emerald diamond marker above helmet so teammates are never mistaken for zombies
-    const tag = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.11, 0),
-      new THREE.MeshBasicMaterial({ color: 0x4ade80 })
-    );
+    // Friendly emerald diamond marker above helmet (pulses amber when downed!)
+    const tagMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
+    const tag = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), tagMat);
     tag.position.y = 2.02;
     g.add(tag);
     this.scene.add(g);
-    entry = { group: g, targetX: 0, targetY: 0, targetZ: 0, targetYaw: 0 };
+    entry = {
+      group: g,
+      tagMat,
+      targetX: 0,
+      targetY: 0,
+      targetZ: 0,
+      targetYaw: 0,
+      hp: BASE_PLAYER_HEALTH,
+      weaponId: 'ironhand',
+      state: 'alive',
+      lastSeen: performance.now(),
+    };
     this.remoteAvatars.set(id, entry);
     return entry;
   }
 
-  private handleCoopMessage(msg: CoopMessage, fromId: string): void {
-    if (msg.type === 'pose') {
-      const av = this.getOrCreateRemoteAvatar(msg.id || fromId);
-      av.targetX = msg.x;
-      av.targetY = msg.y;
-      av.targetZ = msg.z;
-      av.targetYaw = msg.yaw;
-      av.group.visible = msg.alive;
-    } else if (msg.type === 'shot') {
-      this.particles?.addTracer(
-        new THREE.Vector3(msg.fx, msg.fy, msg.fz),
-        new THREE.Vector3(msg.tx, msg.ty, msg.tz),
-        msg.color,
-        0.09
-      );
-    } else if (msg.type === 'door') {
-      const d = this.builtMap?.doors.find((dd) => dd.spec.id === msg.doorId);
-      if (d && !d.opened) {
-        d.opened = true;
-        this.audio.playDoorOpen(d.spec.kind, { x: d.spec.x, y: 1.5, z: d.spec.z });
-        this.refreshDoorPathfinding();
-        this.pushPopup(`${d.spec.label} UNLOCKED`, 'powerup', '#f59e0b');
+  private getLocalLifeState(): PlayerLifeState {
+    if (this.phase === 'gameover') return 'dead';
+    if (this.downed) return 'downed';
+    return 'alive';
+  }
+
+  private getAllSquadPlayers(): { id: string; x: number; z: number; alive: boolean; state: PlayerLifeState }[] {
+    const localState = this.getLocalLifeState();
+    const list: { id: string; x: number; z: number; alive: boolean; state: PlayerLifeState }[] = [
+      { id: this.coop.localId, x: this.px, z: this.pz, alive: localState === 'alive', state: localState },
+    ];
+    for (const [id, av] of this.remoteAvatars) {
+      list.push({ id, x: av.targetX, z: av.targetZ, alive: av.state === 'alive', state: av.state });
+    }
+    return list;
+  }
+
+  private checkSquadWipe(): void {
+    if (this.coop.role !== 'host') return;
+    if (isSquadWiped(this.getAllSquadPlayers())) {
+      this.coop.broadcast({ type: 'gameover' });
+      this.triggerGameOver();
+    }
+  }
+
+  private handleHostDisconnect(): void {
+    for (const av of this.remoteAvatars.values()) this.disposeRemoteAvatar(av);
+    this.remoteAvatars.clear();
+    this.downed = false;
+    this.bleedoutTimer = 0;
+    this.returnToMenu();
+    this.onCoopStatus?.('Host disconnected — returned to menu.', null, false);
+    this.showBanner('HOST DISCONNECTED', 'RETURNED TO MENU', 3.2);
+    this.pushPopup('HOST LEFT THE SQUAD', 'warning', '#ef4444');
+    this.emitHud(true);
+  }
+
+  private serializeZombies(): ZombieNetState[] {
+    const out: ZombieNetState[] = [];
+    for (const z of this.zombies) {
+      out.push([
+        z.id,
+        encodeArchetype(z.archetype),
+        round2(z.x),
+        round2(z.y),
+        round2(z.z),
+        round2(z.yaw),
+        encodeZombieState(z.state),
+        Math.round(Math.max(0, z.hp)),
+        Math.round(Math.max(1, z.maxHp)),
+      ]);
+    }
+    return out;
+  }
+
+  private buildWelcomeMessage(): CoopMessage {
+    const openDoors = this.builtMap ? this.builtMap.doors.filter((d) => d.opened).map((d) => d.spec.id) : [];
+    const windowBoards: Record<string, number> = {};
+    if (this.builtMap) {
+      for (const w of this.builtMap.windows) windowBoards[w.spec.id] = w.boardCount;
+    }
+    return {
+      type: 'welcome',
+      mapId: this.currentMapId,
+      difficulty: this.settings.difficulty,
+      round: this.round,
+      zombiesToSpawn: this.zombiesToSpawn,
+      powerOn: this.powerOn,
+      openDoors,
+      windowBoards,
+      activeZombies: this.serializeZombies(),
+      started: this.phase === 'playing' || this.phase === 'reviving' || this.phase === 'paused',
+    };
+  }
+
+  private applyZombieSnapshot(list: ZombieNetState[]): void {
+    const seen = new Set<number>();
+    for (const [id, archIdx, x, y, z, yaw, stateIdx, hp, maxHp] of list) {
+      seen.add(id);
+      let ent = this.zombies.find((e) => e.id === id);
+      const state = decodeZombieState(stateIdx);
+      if (!ent) {
+        const archetype = decodeArchetype(archIdx);
+        const rig = createZombieRig(archetype, this.currentMapId);
+        bindHeightFogToObject(rig.root);
+        rig.root.position.set(x, y, z);
+        rig.root.rotation.set(0, yaw, 0);
+        this.scene.add(rig.root);
+        ent = {
+          id,
+          archetype,
+          rig,
+          x,
+          y,
+          z,
+          yaw,
+          hp,
+          maxHp,
+          speed: 2.0,
+          damage: 0,
+          state,
+          windowRef: null,
+          attackTimer: 0,
+          boardTimer: 0,
+          animPhase: 0,
+          hitFlash: 0,
+          deathTimer: state === 'dying' ? 1.2 : 0,
+          groanTimer: 4,
+          vaultProgress: 0,
+          vaultDuration: 1.2,
+          vaultStartX: x,
+          vaultStartZ: z,
+          vaultDustDone: false,
+          vaultPitch: 0,
+          vaultRoll: 0,
+          vaultScaleY: 1,
+          vaultUndo: [],
+          flankBias: 0,
+          knockVX: 0,
+          knockVZ: 0,
+          netTargetX: x,
+          netTargetY: y,
+          netTargetZ: z,
+          netTargetYaw: yaw,
+        };
+        this.zombies.push(ent);
+      } else {
+        ent.netTargetX = x;
+        ent.netTargetY = y;
+        ent.netTargetZ = z;
+        ent.netTargetYaw = yaw;
+        ent.hp = hp;
+        ent.maxHp = maxHp;
+        if (state === 'dying' && ent.state !== 'dying') {
+          ent.state = 'dying';
+          ent.deathTimer = ent.rig.isGlb ? 1.4 : 0.8;
+          if (ent.rig.isGlb) playZombieAnim(ent.rig, 'death');
+        } else if (ent.state !== 'dying') {
+          ent.state = state;
+        }
       }
-    } else if (msg.type === 'power' && !this.powerOn) {
-      this.powerOn = true;
-      this.builtMap.powerSwitch.statusMat.color.setHex(0x22c55e);
-      this.builtMap.powerSwitch.light.color.setHex(0x22c55e);
-      this.audio.playPowerOn();
-      this.pushPopup('POWER RESTORED', 'powerup', '#22c55e');
-    } else if (msg.type === 'round' && this.coop.role === 'client' && msg.round !== this.round) {
-      this.startRound(msg.round);
+    }
+    // Clean up any zombie no longer present on host (unless actively playing death anim)
+    for (let i = this.zombies.length - 1; i >= 0; i--) {
+      const ent = this.zombies[i];
+      if (!seen.has(ent.id) && ent.state !== 'dying') {
+        this.disposeZombieRig(ent);
+        this.zombies.splice(i, 1);
+      }
+    }
+  }
+
+  private handleCoopMessage(msg: CoopMessage, fromId: string): void {
+    switch (msg.type) {
+      case 'welcome': {
+        if (this.coop.role !== 'client') return;
+        this.settings.mapId = msg.mapId;
+        this.settings.difficulty = msg.difficulty;
+        if (msg.started) {
+          this.startNewGame(msg.mapId, true);
+          this.round = msg.round;
+          this.isHoundRound = msg.round % 5 === 0;
+          this.zombiesToSpawn = msg.zombiesToSpawn;
+          if (msg.powerOn && !this.powerOn) {
+            this.powerOn = true;
+            this.builtMap.powerSwitch.statusMat.color.setHex(0x22c55e);
+            this.builtMap.powerSwitch.light.color.setHex(0x22c55e);
+          }
+          for (const doorId of msg.openDoors) {
+            const d = this.builtMap.doors.find((dd) => dd.spec.id === doorId);
+            if (d) {
+              d.opened = true;
+              d.openProgress = 1;
+              d.mesh.position.y = d.baseY + (d.spec.height + 0.8);
+              if (d.spec.kind === 'debris') d.mesh.visible = false;
+            }
+          }
+          for (const [winId, count] of Object.entries(msg.windowBoards)) {
+            const w = this.builtMap.windows.find((ww) => ww.spec.id === winId);
+            if (w) {
+              w.boardCount = count;
+              w.boards.forEach((b, idx) => { b.visible = idx < count; });
+            }
+          }
+          this.refreshDoorPathfinding();
+          this.lastZSnapSeq = 0;
+          this.applyZombieSnapshot(msg.activeZombies);
+          this.showBanner(`JOINED ROUND ${msg.round}`, this.blueprint.name, 2.4);
+        } else {
+          this.previewMap(msg.mapId);
+          this.pushPopup('WAITING FOR HOST TO START', 'powerup', '#38bdf8');
+        }
+        return;
+      }
+      case 'start': {
+        if (this.coop.role !== 'client') return;
+        this.settings.mapId = msg.mapId;
+        this.settings.difficulty = msg.difficulty;
+        this.startNewGame(msg.mapId, true);
+        return;
+      }
+      case 'pose': {
+        const av = this.getOrCreateRemoteAvatar(msg.id || fromId);
+        av.targetX = msg.x;
+        av.targetY = msg.y;
+        av.targetZ = msg.z;
+        av.targetYaw = msg.yaw;
+        av.hp = msg.hp;
+        av.weaponId = msg.weaponId;
+        av.state = msg.state;
+        av.lastSeen = performance.now();
+        av.group.visible = msg.state !== 'dead';
+        return;
+      }
+      case 'shot': {
+        this.particles?.addTracer(
+          this.tmpVec.set(msg.fx, msg.fy, msg.fz),
+          this.tmpVec2.set(msg.tx, msg.ty, msg.tz),
+          msg.color,
+          0.09
+        );
+        return;
+      }
+      case 'hit': {
+        if (this.coop.role !== 'host') return;
+        const z = this.zombies.find((e) => e.id === msg.zombieId);
+        if (!z || z.state === 'dying') return;
+        const killed = this.damageZombie(z, msg.damage, msg.headshot, msg.isKnife, msg.shooterId);
+        if (killed) {
+          this.coop.broadcast({
+            type: 'zdie',
+            zombieId: z.id,
+            killerId: msg.shooterId,
+            headshot: msg.headshot,
+            isKnife: msg.isKnife,
+            x: round2(z.x),
+            y: round2(z.y),
+            z: round2(z.z),
+          });
+        }
+        return;
+      }
+      case 'zsnap': {
+        if (this.coop.role !== 'client') return;
+        if (msg.seq <= this.lastZSnapSeq) return;
+        this.lastZSnapSeq = msg.seq;
+        this.round = msg.round;
+        this.isHoundRound = msg.round % 5 === 0;
+        this.zombiesToSpawn = Math.max(0, msg.remaining - msg.zombies.length);
+        this.applyZombieSnapshot(msg.zombies);
+        return;
+      }
+      case 'zdie': {
+        if (this.coop.role !== 'client') return;
+        const z = this.zombies.find((e) => e.id === msg.zombieId);
+        if (z && z.state !== 'dying') {
+          z.state = 'dying';
+          z.deathTimer = z.rig.isGlb ? 1.5 : 0.85;
+          if (z.rig.isGlb) playZombieAnim(z.rig, 'death');
+          this.audio.playZombieDeath(z.archetype, { x: msg.x, y: msg.y + 1.2, z: msg.z });
+          this.particles.addBloodPool(msg.x, msg.z);
+          this.tmpVec.set(msg.x, msg.y + (msg.headshot ? 1.5 : 1.0), msg.z);
+          this.particles.burstGoreGibs(this.tmpVec, msg.headshot || msg.isKnife || z.archetype === 'brute');
+        }
+        if (msg.killerId === this.coop.localId) {
+          this.kills++;
+          if (msg.headshot) this.headshots++;
+        }
+        return;
+      }
+      case 'zhit': {
+        if (msg.targetId === this.coop.localId) {
+          this.applyDamageToPlayer(msg.damage);
+        }
+        return;
+      }
+      case 'pts': {
+        if (msg.targetId === this.coop.localId) {
+          this.points += msg.amount;
+          this.totalScore += msg.amount;
+          this.pushPopup(msg.label ?? `+${msg.amount}`, 'points', '#fbbf24');
+        }
+        return;
+      }
+      case 'door': {
+        const d = this.builtMap?.doors.find((dd) => dd.spec.id === msg.doorId);
+        if (d && !d.opened) {
+          d.opened = true;
+          this.audio.playDoorOpen(d.spec.kind, { x: d.spec.x, y: 1.5, z: d.spec.z });
+          this.refreshDoorPathfinding();
+          this.pushPopup(`${d.spec.label} UNLOCKED`, 'powerup', '#f59e0b');
+        }
+        return;
+      }
+      case 'power': {
+        if (!this.powerOn) {
+          this.powerOn = true;
+          this.builtMap.powerSwitch.statusMat.color.setHex(0x22c55e);
+          this.builtMap.powerSwitch.light.color.setHex(0x22c55e);
+          this.audio.playPowerOn();
+          this.pushPopup('POWER RESTORED', 'powerup', '#22c55e');
+        }
+        return;
+      }
+      case 'board': {
+        const w = this.builtMap?.windows.find((ww) => ww.spec.id === msg.windowId);
+        if (w) {
+          w.boardCount = msg.boardCount;
+          w.boards.forEach((b, idx) => { b.visible = idx < msg.boardCount; });
+        }
+        return;
+      }
+      case 'trap': {
+        if (this.builtMap) {
+          this.builtMap.trap.active = msg.active;
+          this.builtMap.trap.timer = msg.timer;
+          this.builtMap.trap.arcGroup.visible = msg.active;
+          if (msg.active) this.audio.playPowerOn();
+        }
+        return;
+      }
+      case 'grenade': {
+        const { group, fuseSpark } = createRealisticGrenadeGroup();
+        this.tmpVec.set(msg.x, msg.y, msg.z);
+        group.position.copy(this.tmpVec);
+        this.scene.add(group);
+        const body = this.physics.createGrenadeBody(this.tmpVec, msg.vx, msg.vy, msg.vz);
+        this.thrownGrenades.push({
+          mesh: group,
+          fuseSpark,
+          body,
+          x: msg.x,
+          y: msg.y,
+          z: msg.z,
+          vx: msg.vx,
+          vy: msg.vy,
+          vz: msg.vz,
+          fuse: 2.1,
+          lastBounceSound: 0,
+        });
+        this.audio.playGrenadeThrow();
+        return;
+      }
+      case 'pu_spawn': {
+        this.spawnPowerUpLocal(msg.puId, msg.puType, msg.x, msg.z);
+        return;
+      }
+      case 'pu_take': {
+        const idx = this.powerUps.findIndex((p) => p.id === msg.puId);
+        if (idx >= 0) {
+          this.scene.remove(this.powerUps[idx].mesh);
+          this.powerUps.splice(idx, 1);
+        }
+        this.applyPowerUpEffect(msg.puType);
+        return;
+      }
+      case 'box': {
+        this.boxState = msg.state;
+        if (msg.state === 'spinning') {
+          this.boxTimer = 2.4;
+          this.boxCycleTimer = 0.05;
+        } else if (msg.state === 'ready' && msg.weaponId) {
+          this.boxResultWeapon = msg.weaponId;
+          this.boxTimer = 9.0;
+          this.showBoxWeapon(msg.weaponId);
+        } else if (msg.state === 'closing') {
+          this.boxTimer = 0.4;
+        } else if (msg.state === 'idle') {
+          this.clearBoxDisplay();
+        }
+        return;
+      }
+      case 'revive': {
+        if (msg.targetId === this.coop.localId && this.downed) {
+          this.downed = false;
+          this.bleedoutTimer = 0;
+          this.health = this.maxHealth;
+          this.damageAlpha = 0;
+          this.healPulse = 1;
+          this.audio.playPowerUp();
+          this.pushPopup('REVIVED BY TEAMMATE!', 'powerup', '#34d399');
+          this.emitHud(true);
+        } else {
+          const av = this.remoteAvatars.get(msg.targetId);
+          if (av) av.state = 'alive';
+        }
+        return;
+      }
+      case 'round': {
+        if (this.coop.role === 'client') {
+          this.zombiesToSpawn = msg.zombiesToSpawn;
+          this.startRound(msg.round, true);
+        }
+        return;
+      }
+      case 'gameover': {
+        if (this.coop.role === 'client' && this.phase !== 'gameover') {
+          this.triggerGameOver();
+        }
+        return;
+      }
     }
   }
 
   private updateCoop(dt: number): void {
     if (this.coop.role === 'solo') return;
+
+    // Bleedout countdown while downed in co-op
+    if (this.downed && this.phase === 'playing') {
+      this.bleedoutTimer = Math.max(0, this.bleedoutTimer - dt);
+      this.damageAlpha = Math.max(0.32, 0.55 + Math.sin(this.worldTime * 6) * 0.14);
+      if (this.bleedoutTimer <= 0 && this.coop.role === 'host') {
+        this.checkSquadWipe();
+      }
+    }
+
+    // Hold E revive progress when standing near a downed teammate
+    if (this.reviveHoldTargetId && this.keys.has('KeyE') && !this.downed) {
+      const target = this.remoteAvatars.get(this.reviveHoldTargetId);
+      if (target && target.state === 'downed' && Math.hypot(target.targetX - this.px, target.targetZ - this.pz) <= 2.6) {
+        this.reviveHoldProgress += dt / 2.0;
+        if (this.reviveHoldProgress >= 1) {
+          this.coop.broadcast({ type: 'revive', targetId: this.reviveHoldTargetId, reviverId: this.coop.localId });
+          target.state = 'alive';
+          this.audio.playPowerUp();
+          this.pushPopup('TEAMMATE REVIVED!', 'powerup', '#34d399');
+          this.reviveHoldTargetId = null;
+          this.reviveHoldProgress = 0;
+        }
+      } else {
+        this.reviveHoldTargetId = null;
+        this.reviveHoldProgress = 0;
+      }
+    } else if (this.reviveHoldProgress > 0) {
+      this.reviveHoldProgress = 0;
+    }
+
     this.coopPoseAccum += dt;
     if (this.coopPoseAccum >= 0.066) {
       this.coopPoseAccum = 0;
       this.coop.broadcast({
         type: 'pose',
         id: this.coop.localId,
-        x: this.px,
-        y: this.py,
-        z: this.pz,
-        yaw: this.yaw,
-        hp: this.health,
+        x: round2(this.px),
+        y: round2(this.py),
+        z: round2(this.pz),
+        yaw: round2(this.yaw),
+        hp: Math.round(this.health),
         weaponId: this.activeWeapon?.defId ?? 'ironhand',
-        alive: this.phase === 'playing',
+        state: this.getLocalLifeState(),
       });
     }
+
+    // Host broadcasts authoritative zombie snapshot at 12 Hz
+    if (this.coop.role === 'host') {
+      this.zsnapAccum += dt;
+      if (this.zsnapAccum >= 1 / 12) {
+        this.zsnapAccum = 0;
+        this.zsnapSeq++;
+        this.coop.broadcast({
+          type: 'zsnap',
+          seq: this.zsnapSeq,
+          round: this.round,
+          remaining: this.zombiesToSpawn + this.countAliveZombies(),
+          zombies: this.serializeZombies(),
+        });
+      }
+    }
+
     const lerpK = Math.min(1, dt * 14);
     for (const av of this.remoteAvatars.values()) {
       av.group.position.x = THREE.MathUtils.lerp(av.group.position.x, av.targetX, lerpK);
-      av.group.position.y = THREE.MathUtils.lerp(av.group.position.y, av.targetY, lerpK);
+      av.group.position.y = THREE.MathUtils.lerp(av.group.position.y, av.targetY - (av.state === 'downed' ? 0.55 : 0), lerpK);
       av.group.position.z = THREE.MathUtils.lerp(av.group.position.z, av.targetZ, lerpK);
       av.group.rotation.y = av.targetYaw;
+      if (av.state === 'downed') {
+        av.tagMat.color.setHex(Math.sin(this.worldTime * 8) > 0 ? 0xf59e0b : 0xef4444);
+      } else {
+        av.tagMat.color.setHex(0x4ade80);
+      }
     }
+  }
+
+  private countAliveZombies(): number {
+    let n = 0;
+    for (let i = 0; i < this.zombies.length; i++) {
+      if (this.zombies[i].state !== 'dying') n++;
+    }
+    return n;
   }
 
   private exposeTelemetry(): void {
@@ -526,7 +1052,7 @@ export class GameEngine {
       headshots: this.headshots,
       health: this.health,
       maxHealth: this.maxHealth,
-      activeZombies: this.zombies.filter((z) => z.state !== 'dying').length,
+      activeZombies: this.countAliveZombies(),
       zombiesToSpawn: this.zombiesToSpawn,
       pos: { x: Number(this.px.toFixed(2)), z: Number(this.pz.toFixed(2)) },
       yaw: Number(this.yaw.toFixed(2)),
@@ -539,6 +1065,7 @@ export class GameEngine {
       triangles: this.renderer.info.render.triangles,
       sliding: this.slideTimer > 0,
       pipeline: this.settings.graphics,
+      powerMode: this.tabHidden ? 'hidden' : this.phase === 'menu' ? 'menu30' : this.phase === 'paused' || this.phase === 'gameover' ? 'idle' : 'active',
     });
   }
 
@@ -550,10 +1077,12 @@ export class GameEngine {
     this.clearDynamicEntities();
     if (this.builtMap) {
       this.scene.remove(this.builtMap.root);
+      this.builtMap.dispose();
     }
     if (this.particles) {
       this.particles.dispose();
     }
+    this.needsStaticRender = true;
 
     this.currentMapId = mapId;
     this.blueprint = MAPS[mapId];
@@ -584,10 +1113,13 @@ export class GameEngine {
       moon.shadow.camera.bottom = -28;
     }
     this.scene.add(moon);
-    this.pipeline.setMoonLight(moon);
 
     this.builtMap = buildMap(this.blueprint, this.texFactory, this.settings.graphics !== 'low');
+    bindHeightFogToObject(this.builtMap.root);
     this.scene.add(this.builtMap.root);
+    this.lightning.reset(8.5);
+    this.glitchPulse = 0;
+    this.lightningFlash = 0;
 
     this.particles = new ParticleSystem(
       this.scene,
@@ -631,13 +1163,22 @@ export class GameEngine {
     this.physics.rebuildStaticColliders(boxes);
   }
 
-  public startNewGame(mapId?: MapId): void {
+  public startNewGame(mapId?: MapId, fromNetwork = false): void {
     this.audio.unlock();
     this.audio.playMenuClick();
     if (mapId && mapId !== this.currentMapId) {
       this.settings.mapId = mapId;
     }
     this.loadMap(this.settings.mapId);
+    if (!fromNetwork && this.coop.role === 'host') {
+      this.coop.broadcast({ type: 'start', mapId: this.settings.mapId, difficulty: this.settings.difficulty });
+    }
+    this.downed = false;
+    this.bleedoutTimer = 0;
+    this.reviveHoldTargetId = null;
+    this.reviveHoldProgress = 0;
+    this.lastZSnapSeq = 0;
+    this.zsnapSeq = 0;
 
     this.phase = 'playing';
     this.px = this.blueprint.spawn.x;
@@ -707,6 +1248,7 @@ export class GameEngine {
     this.audio.setPaused(false);
     this.audio.playMenuClick('confirm');
     this.phase = 'playing';
+    this.lastTime = performance.now();
     this.requestPointerLockSafe();
     this.emitHud(true);
   }
@@ -714,6 +1256,7 @@ export class GameEngine {
   public pauseGame(): void {
     if (this.phase !== 'playing') return;
     this.phase = 'paused';
+    this.needsStaticRender = true;
     this.audio.setPaused(true);
     this.audio.playMenuClick('back');
     this.mouseDownLeft = false;
@@ -730,6 +1273,8 @@ export class GameEngine {
     this.audio.setDarkFogMode(false, 0);
     this.audio.playMenuClick('back');
     this.phase = 'menu';
+    this.menuRenderAccum = 1;
+    this.needsStaticRender = true;
     this.fogBlend = 0;
     this.mouseDownLeft = false;
     this.mouseDownRight = false;
@@ -751,6 +1296,7 @@ export class GameEngine {
 
   public updateSettings(next: GameSettings): void {
     const gfxChanged = next.graphics !== this.settings.graphics;
+    const styleChanged = next.visualStyle !== this.settings.visualStyle;
     this.settings = { ...next };
     this.camera.fov = next.fov;
     this.camera.updateProjectionMatrix();
@@ -762,20 +1308,36 @@ export class GameEngine {
       next.uiVolume,
       next.muted
     );
-    if (gfxChanged) {
+    if (gfxChanged || styleChanged) {
       this.applyGraphicsSettings();
-      this.pipeline.configure(next.graphics);
+      this.pipeline.configure(next.graphics, next.visualStyle);
       this.resize();
     }
+    this.needsStaticRender = true;
   }
 
   private applyGraphicsSettings(): void {
-    const dpr =
-      this.settings.graphics === 'high'
-        ? Math.min(window.devicePixelRatio || 1, 2)
-        : this.settings.graphics === 'medium'
-          ? Math.min(window.devicePixelRatio || 1, 1.5)
-          : 1;
+    const isPs2 = this.settings.visualStyle === 'ps2';
+    document.body.classList.toggle('ps2-mode', isPs2);
+
+    let dpr: number;
+    if (isPs2) {
+      // Authentic PS2 ~480p-540p internal fill-rate cap:
+      // Shades ~50%-75% fewer pixels on laptop displays -> cooler temps, higher FPS, softer CRT look!
+      const h = Math.max(1, this.container.clientHeight || window.innerHeight || 720);
+      const capH = this.settings.graphics === 'high' ? 540 : this.settings.graphics === 'medium' ? 460 : 380;
+      const maxScale = this.settings.graphics === 'high' ? 0.78 : this.settings.graphics === 'medium' ? 0.68 : 0.56;
+      dpr = Math.max(0.45, Math.min(maxScale, capH / h));
+      this.renderer.domElement.style.imageRendering = this.settings.graphics === 'low' ? 'pixelated' : 'auto';
+    } else {
+      dpr =
+        this.settings.graphics === 'high'
+          ? Math.min(window.devicePixelRatio || 1, 2)
+          : this.settings.graphics === 'medium'
+            ? Math.min(window.devicePixelRatio || 1, 1.5)
+            : 1;
+      this.renderer.domElement.style.imageRendering = 'auto';
+    }
     this.renderer.setPixelRatio(dpr);
     this.renderer.shadowMap.enabled = this.settings.graphics === 'high';
   }
@@ -808,13 +1370,20 @@ export class GameEngine {
     }
   }
 
-  private startRound(num: number): void {
+  private startRound(num: number, fromNetwork = false): void {
     this.round = num;
     this.isHoundRound = num % 5 === 0;
-    this.zombiesToSpawn = computeZombiesInRound(num, this.isHoundRound);
+    if (!fromNetwork || this.zombiesToSpawn === 0) {
+      this.zombiesToSpawn = computeZombiesInRound(num, this.isHoundRound);
+    }
+    if (!fromNetwork && this.coop.role === 'host') {
+      this.coop.broadcast({ type: 'round', round: num, zombiesToSpawn: this.zombiesToSpawn });
+    }
     this.spawnTimer = 1.4;
     this.roundFlash = true;
-    setTimeout(() => {
+    if (this.roundFlashTimer !== null) window.clearTimeout(this.roundFlashTimer);
+    this.roundFlashTimer = window.setTimeout(() => {
+      this.roundFlashTimer = null;
       this.roundFlash = false;
     }, 650);
 
@@ -827,6 +1396,10 @@ export class GameEngine {
 
     const heavyFog = isFifthRoundFog(num);
     this.audio.setDarkFogMode(heavyFog, heavyFog ? 0.14 : 0);
+    if (heavyFog) {
+      this.lightning.triggerStrike(0.3, this.settings.reducedMotion ? 0.45 : 1.0);
+      this.glitchPulse = Math.max(this.glitchPulse, 0.2);
+    }
     this.audio.playRoundChange(this.isHoundRound);
     this.showBanner(
       heavyFog ? `ROUND ${num} · HOUNDS` : `ROUND ${num}`,
@@ -856,11 +1429,17 @@ export class GameEngine {
     this.reloadTimer = 0;
   }
 
-  private clearDynamicEntities(): void {
-    for (const z of this.zombies) {
-      this.scene.remove(z.rig.root);
-      z.rig.bodyMaterials.forEach((m) => m.dispose());
+  private disposeZombieRig(z: ZombieEntity): void {
+    this.scene.remove(z.rig.root);
+    if (z.rig.mixer) {
+      z.rig.mixer.stopAllAction();
+      z.rig.mixer.uncacheRoot(z.rig.root);
     }
+    z.rig.bodyMaterials.forEach((m) => m.dispose());
+  }
+
+  private clearDynamicEntities(): void {
+    for (const z of this.zombies) this.disposeZombieRig(z);
     this.zombies = [];
 
     for (const p of this.powerUps) this.scene.remove(p.mesh);
@@ -907,12 +1486,53 @@ export class GameEngine {
   }
 
   private loop = (now: number): void => {
-    if (this.disposed) return;
+    if (this.disposed || this.tabHidden) return;
     this.rafId = requestAnimationFrame(this.loop);
 
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
+
+    // Paused / Game Over: zero unnecessary simulation or GPU rendering once static frame is shown!
+    if (this.phase === 'paused' || this.phase === 'gameover') {
+      if (this.needsStaticRender) {
+        this.needsStaticRender = false;
+        this.pipeline.render();
+      }
+      return;
+    }
+
+    // Menu phase: cap smooth orbiting camera & atmosphere to 30 FPS (cuts idle GPU/power usage in half)
+    if (this.phase === 'menu') {
+      this.menuRenderAccum += rawDt;
+      if (this.menuRenderAccum < 1 / 30 && !this.needsStaticRender) return;
+      const menuDt = Math.min(0.08, this.menuRenderAccum);
+      this.menuRenderAccum = 0;
+      this.needsStaticRender = false;
+      this.worldTime += menuDt;
+      this.menuTime += menuDt * (this.settings.reducedMotion ? 0.25 : 1);
+      this.updateAtmosphere(menuDt);
+      const mc = this.blueprint.menuCamera;
+      this.camera.position.set(
+        mc.centerX + Math.cos(this.menuTime * 0.22) * mc.radiusX,
+        mc.height + Math.sin(this.menuTime * 0.35) * 0.25,
+        mc.centerZ + Math.sin(this.menuTime * 0.22) * mc.radiusZ
+      );
+      this.camera.lookAt(mc.centerX, mc.lookY, mc.centerZ);
+      this.weaponMount.visible = false;
+      this.pipeline.setDreadState({
+        fogBlend: this.fogBlend,
+        hpRatio: 1,
+        hitPulse: 0,
+        downed: false,
+        lightningFlash: this.lightningFlash,
+        glitchPulse: 0,
+        reducedMotion: this.settings.reducedMotion,
+        worldTime: this.worldTime,
+      });
+      this.pipeline.render();
+      return;
+    }
 
     this.fpsAccum += dt;
     this.fpsFrames++;
@@ -925,17 +1545,7 @@ export class GameEngine {
     this.worldTime += dt;
     this.updateAtmosphere(dt);
 
-    if (this.phase === 'menu') {
-      this.menuTime += dt * (this.settings.reducedMotion ? 0.25 : 1);
-      const mc = this.blueprint.menuCamera;
-      this.camera.position.set(
-        mc.centerX + Math.cos(this.menuTime * 0.22) * mc.radiusX,
-        mc.height + Math.sin(this.menuTime * 0.35) * 0.25,
-        mc.centerZ + Math.sin(this.menuTime * 0.22) * mc.radiusZ
-      );
-      this.camera.lookAt(mc.centerX, mc.lookY, mc.centerZ);
-      this.weaponMount.visible = false;
-    } else if (this.phase === 'playing' || this.phase === 'reviving') {
+    if (this.phase === 'playing' || this.phase === 'reviving') {
       this.weaponMount.visible = true;
       if (this.phase === 'reviving') {
         this.reviveTimer -= dt;
@@ -952,7 +1562,11 @@ export class GameEngine {
       } else {
         this.updatePlayer(dt);
         this.updateWeapon(dt);
-        this.updateInteraction();
+        this.interactAccum += dt;
+        if (this.interactAccum >= 0.08) {
+          this.interactAccum = 0;
+          this.updateInteraction();
+        }
       }
       this.updateDoorsAndWorld(dt);
       this.updateWaveSpawner(dt);
@@ -965,7 +1579,16 @@ export class GameEngine {
       this.updateTimersAndFeedback(dt);
     }
 
-    this.pipeline.setDarkFogMood(this.fogBlend, 0.7, 0.22);
+    this.pipeline.setDreadState({
+      fogBlend: this.fogBlend,
+      hpRatio: this.maxHealth > 0 ? this.health / this.maxHealth : 1,
+      hitPulse: this.damageAlpha,
+      downed: this.downed,
+      lightningFlash: this.lightningFlash,
+      glitchPulse: this.glitchPulse,
+      reducedMotion: this.settings.reducedMotion,
+      worldTime: this.worldTime,
+    });
     this.pipeline.render();
 
     this.hudEmitAccum += dt;
@@ -984,12 +1607,11 @@ export class GameEngine {
     this.fogBlend = THREE.MathUtils.lerp(this.fogBlend, targetBlend, Math.min(1, dt * blendRate));
     if (Math.abs(this.fogBlend - targetBlend) < 0.002) this.fogBlend = targetBlend;
 
-    const coolTint = new THREE.Color(0x5b768f);
     for (const l of this.builtMap.lights) {
       const targetColor = this.powerOn ? l.powerColor : l.baseColor;
-      l.light.color.setHex(targetColor);
-      l.bulbMat.color.setHex(targetColor);
-      (l.halo.material as THREE.SpriteMaterial).color.setHex(targetColor);
+      l.light.color.setHex(targetColor).lerp(this.coolTint, 0.38);
+      l.bulbMat.color.setHex(targetColor).lerp(this.coolTint, 0.35);
+      (l.halo.material as THREE.SpriteMaterial).color.setHex(targetColor).lerp(this.coolTint, 0.35);
 
       let mult = l.requiresPower && !this.powerOn ? 0.35 : 1.0;
       if (l.flicker && !this.settings.reducedMotion) {
@@ -999,28 +1621,49 @@ export class GameEngine {
       if (heavyFog && !this.settings.reducedMotion && Math.random() < 0.02) {
         mult *= 0.3 + Math.random() * 0.25;
       }
-      // Permanent Round-5 cool isolated lamp feel (further dimmed gently on 10x fog rounds)
-      l.light.color.lerp(coolTint, 0.38);
-      l.bulbMat.color.lerp(coolTint, 0.35);
-      (l.halo.material as THREE.SpriteMaterial).color.lerp(coolTint, 0.35);
       mult *= THREE.MathUtils.lerp(0.62, 0.42, this.fogBlend);
       l.light.intensity = l.baseIntensity * mult;
     }
 
+    // Update animated swirling height-fog shader uniforms (1 CPU write/frame)
+    updateHeightFogUniforms(this.worldTime, this.fogBlend);
+
+    // Procedural storm lightning bolts exposing silhouettes through dark fog
+    const stormActive = this.phase === 'playing' || this.phase === 'menu' || this.phase === 'reviving';
+    this.lightningFlash = this.lightning.update(dt, this.fogBlend, this.settings.reducedMotion, stormActive);
+
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.setHex(DEFAULT_LEVEL_FOG_COLOR);
+      if (this.lightningFlash > 0.01) {
+        // Brief cold-slate sky illumination lifts silhouettes out of the darkness
+        this.scene.fog.color.lerp(this.coolTint, this.lightningFlash * 0.42);
+      }
       if (this.scene.background instanceof THREE.Color) {
-        this.scene.background.setHex(DEFAULT_LEVEL_FOG_COLOR);
+        this.scene.background.copy(this.scene.fog.color);
       }
       const normalDensity = getLevelFogDensity(this.blueprint.fogDensity, 1);
       const targetDensity = THREE.MathUtils.lerp(normalDensity, getLevelFogDensity(this.blueprint.fogDensity, 5), this.fogBlend);
       this.scene.fog.density = THREE.MathUtils.lerp(this.scene.fog.density, targetDensity, Math.min(1, dt * 1.4));
     }
     if (this.ambientLight) {
-      this.ambientLight.intensity = this.blueprint.ambientIntensity * THREE.MathUtils.lerp(0.42, 0.24, this.fogBlend);
+      this.ambientLight.intensity =
+        this.blueprint.ambientIntensity *
+        (THREE.MathUtils.lerp(0.42, 0.24, this.fogBlend) + this.lightningFlash * 0.55);
     }
     if (this.hemiLight) {
-      this.hemiLight.intensity = this.blueprint.hemiIntensity * THREE.MathUtils.lerp(0.36, 0.2, this.fogBlend);
+      this.hemiLight.intensity =
+        this.blueprint.hemiIntensity *
+        (THREE.MathUtils.lerp(0.36, 0.2, this.fogBlend) + this.lightningFlash * 0.65);
+    }
+
+    // Drive generative FM/granular drone from dark fog + low health + power state
+    if (this.phase === 'playing' || this.phase === 'reviving') {
+      const hpRatio = this.maxHealth > 0 ? this.health / this.maxHealth : 1;
+      const lowHpDread = Math.max(0, (0.45 - hpRatio) / 0.45);
+      const powerDread = this.powerOn ? 0 : 0.22;
+      this.audio.setDreadLevel(Math.min(1, Math.max(this.fogBlend, lowHpDread * 0.85, powerDread, this.downed ? 0.95 : 0)));
+    } else {
+      this.audio.setDreadLevel(0);
     }
     if (this.headlamp) {
       this.headlamp.intensity = 26 * THREE.MathUtils.lerp(1.12, 1.35, this.fogBlend);
@@ -1041,16 +1684,21 @@ export class GameEngine {
       }
     }
 
-    // Slowly drift ambient dust/ash motes
-    const posAttr = this.builtMap.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const arr = posAttr.array as Float32Array;
-    const moteDrift = heavyFog ? 0.14 : 0.08;
-    for (let i = 1; i < arr.length; i += 3) {
-      arr[i] += Math.sin(this.worldTime * 0.6 + i) * moteDrift * dt;
-      if (arr[i] > 5.0) arr[i] = 0.6;
-      if (arr[i] < 0.5) arr[i] = 4.6;
+    // Slowly drift ambient dust/ash motes (throttled to 30 Hz to cut GPU buffer uploads in half)
+    this.dustAccum += dt;
+    if (this.dustAccum >= 1 / 30) {
+      const ddt = this.dustAccum;
+      this.dustAccum = 0;
+      const posAttr = this.builtMap.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const moteDrift = heavyFog ? 0.14 : 0.08;
+      for (let i = 1; i < arr.length; i += 3) {
+        arr[i] += Math.sin(this.worldTime * 0.6 + i) * moteDrift * ddt;
+        if (arr[i] > 5.0) arr[i] = 0.6;
+        if (arr[i] < 0.5) arr[i] = 4.6;
+      }
+      posAttr.needsUpdate = true;
     }
-    posAttr.needsUpdate = true;
 
     // Spin Pack-a-Punch core crystal
     this.builtMap.packAPunch.coreMesh.rotation.y += dt * (this.powerOn ? 2.4 : 0.4);
@@ -1085,9 +1733,9 @@ export class GameEngine {
     if (this.keys.has('KeyD')) r += 1;
     if (this.keys.has('KeyA')) r -= 1;
 
-    const crouching = this.keys.has('KeyC') || this.keys.has('ControlLeft');
+    const crouching = this.downed || this.keys.has('KeyC') || this.keys.has('ControlLeft');
     const moving = f !== 0 || r !== 0;
-    const wantsSprint = this.keys.has('ShiftLeft') && f > 0 && !crouching && !this.mouseDownRight && this.reloadTimer <= 0;
+    const wantsSprint = !this.downed && this.keys.has('ShiftLeft') && f > 0 && !crouching && !this.mouseDownRight && this.reloadTimer <= 0;
     const hasStamin = this.perks.has('staminup');
     const sprinting = wantsSprint && this.stamina > 0.08;
 
@@ -1292,6 +1940,7 @@ export class GameEngine {
     }
 
     // Fire input (supports mouse left click OR Space? No, Space is jump; Enter fires as keyboard fallback!)
+    if (this.downed) return; // cannot fire while downed (wait for teammate revive!)
     const wantsFire = this.mouseDownLeft || this.keys.has('Enter');
     if (wantsFire && this.fireCooldown <= 0 && this.reloadTimer <= 0) {
       if (def.automatic || this.triggerReleased) {
@@ -1394,7 +2043,7 @@ export class GameEngine {
       this.particles.ejectCasing(this.tmpVec, this.tmpRight, this.tmpUp);
     }
 
-    const muzzleWorld = new THREE.Vector3();
+    const muzzleWorld = this.tmpMuzzle;
     this.viewModel.muzzlePoint.getWorldPosition(muzzleWorld);
     this.particles.burstMuzzleSmoke(muzzleWorld);
 
@@ -1408,11 +2057,8 @@ export class GameEngine {
     let anyKill = false;
 
     for (let p = 0; p < pellets; p++) {
-      const dir = new THREE.Vector3(
-        (Math.random() - 0.5) * spread,
-        (Math.random() - 0.5) * spread,
-        -1
-      )
+      const dir = this.tmpDir
+        .set((Math.random() - 0.5) * spread, (Math.random() - 0.5) * spread, -1)
         .normalize()
         .applyQuaternion(this.camera.quaternion);
 
@@ -1425,47 +2071,69 @@ export class GameEngine {
       const envHits = this.raycaster.intersectObjects(this.builtMap.bulletMeshes, false);
       let maxDist = envHits.length > 0 ? envHits[0].distance : def.range;
 
-      // Analytic ray-vs-zombie head sphere & torso cylinder for crisp, fair headshots!
+      // Analytic ray-vs-zombie head sphere & torso capsule for crisp, fair headshots (zero alloc!)
       let hitZombie: ZombieEntity | null = null;
       let hitHead = false;
-      let hitPoint = origin.clone().addScaledVector(dir, maxDist);
+      this.tmpBestHit.copy(origin).addScaledVector(dir, maxDist);
 
       for (const z of this.zombies) {
         if (z.state === 'dying') continue;
         // 1) Head sphere test (follows leaning forward torso during window climb/vault!)
         const lean = z.vaultPitch > 0.01 ? Math.sin(z.vaultPitch) * z.rig.headCenterY : 0;
         const headY = z.y + z.rig.headCenterY * (z.vaultPitch > 0.01 ? Math.cos(z.vaultPitch) : 1);
-        const headCenter = new THREE.Vector3(
-          z.x + Math.sin(z.yaw) * lean,
-          headY,
-          z.z + Math.cos(z.yaw) * lean
-        );
-        const th = this.intersectRaySphere(origin, dir, headCenter, z.rig.headRadius);
+        this.tmpHeadCenter.set(z.x + Math.sin(z.yaw) * lean, headY, z.z + Math.cos(z.yaw) * lean);
+        const th = this.intersectRaySphere(origin, dir, this.tmpHeadCenter, z.rig.headRadius);
         if (th !== null && th < maxDist) {
           maxDist = th;
           hitZombie = z;
           hitHead = true;
-          hitPoint = origin.clone().addScaledVector(dir, th);
+          this.tmpBestHit.copy(origin).addScaledVector(dir, th);
           continue;
         }
         // 2) Torso cylinder/capsule approximation
-        const bodyCenter = new THREE.Vector3(z.x, z.y + z.rig.bodyMaxY * 0.48, z.z);
-        const tb = this.intersectRaySphere(origin, dir, bodyCenter, z.rig.hitRadius * 1.15);
+        this.tmpBodyCenter.set(z.x, z.y + z.rig.bodyMaxY * 0.48, z.z);
+        const tb = this.intersectRaySphere(origin, dir, this.tmpBodyCenter, z.rig.hitRadius * 1.15);
         if (tb !== null && tb < maxDist) {
           maxDist = tb;
           hitZombie = z;
           hitHead = false;
-          hitPoint = origin.clone().addScaledVector(dir, tb);
+          this.tmpBestHit.copy(origin).addScaledVector(dir, tb);
         }
       }
+      const hitPoint = this.tmpBestHit;
 
       if (def.id === 'volt' && hitZombie) {
-        // Tesla chain lightning!
-        this.fireChainLightning(hitZombie, muzzleWorld, inst.upgraded ? def.papChainCount ?? 9 : def.chainCount ?? 5, tracerColor);
+        if (this.coop.role === 'client') {
+          this.particles.addLightningArc(muzzleWorld, hitPoint, tracerColor);
+          this.coop.broadcast({
+            type: 'hit',
+            shooterId: this.coop.localId,
+            zombieId: hitZombie.id,
+            damage: 99999,
+            headshot: false,
+            isKnife: false,
+          });
+        } else {
+          // Tesla chain lightning!
+          this.fireChainLightning(hitZombie, muzzleWorld, inst.upgraded ? def.papChainCount ?? 9 : def.chainCount ?? 5, tracerColor);
+        }
         anyHit = true;
         anyKill = true;
       } else {
         this.particles.addTracer(muzzleWorld, hitPoint, tracerColor, def.category === 'wonder' ? 0.14 : 0.065);
+        if (this.coop.role !== 'solo') {
+          this.coop.broadcast({
+            type: 'shot',
+            id: this.coop.localId,
+            fx: round2(muzzleWorld.x),
+            fy: round2(muzzleWorld.y),
+            fz: round2(muzzleWorld.z),
+            tx: round2(hitPoint.x),
+            ty: round2(hitPoint.y),
+            tz: round2(hitPoint.z),
+            color: tracerColor,
+          });
+        }
 
         const expRadius = inst.upgraded ? def.papExplosiveRadius : def.explosiveRadius;
         if (expRadius) {
@@ -1479,15 +2147,28 @@ export class GameEngine {
           anyHit = true;
           if (hitHead) anyHeadshot = true;
           const dmg = this.activePowerUps.insta_kill > 0 ? 999999 : baseDmg * (hitHead ? def.headshotMult : 1.0);
-          const killed = this.damageZombie(hitZombie, dmg, hitHead, false);
-          if (killed) anyKill = true;
+          if (this.coop.role === 'client') {
+            this.coop.broadcast({
+              type: 'hit',
+              shooterId: this.coop.localId,
+              zombieId: hitZombie.id,
+              damage: dmg,
+              headshot: hitHead,
+              isKnife: false,
+            });
+            hitZombie.hitFlash = 0.1;
+          } else {
+            const killed = this.damageZombie(hitZombie, dmg, hitHead, false);
+            if (killed) anyKill = true;
+          }
           this.particles.burstBlood(hitPoint, hitHead);
         } else if (envHits.length > 0) {
           const hit = envHits[0];
-          const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
+          const n = hit.face
+            ? this.tmpNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld)
+            : this.tmpNormal.set(0, 1, 0);
           this.particles.burstSparks(hit.point, n, 0xffd27d, 5);
           this.particles.addBulletDecal(hit.point, n);
-          // Infer material acoustic hint from object color/roughness/name
           const mat = (hit.object as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
           const impSurface: SurfaceType =
             mat && mat.metalness && mat.metalness > 0.45 ? 'metal' : mat && mat.roughness > 0.88 && hit.point.y < 1.3 ? 'wood' : 'concrete';
@@ -1553,7 +2234,7 @@ export class GameEngine {
   }
 
   private performKnife(): void {
-    if (this.knifeCooldown > 0 || this.phase !== 'playing') return;
+    if (this.downed || this.knifeCooldown > 0 || this.phase !== 'playing') return;
     this.knifeCooldown = 0.65;
     this.knifeSwingTimer = 0.24;
     this.reloadTimer = 0;
@@ -1576,7 +2257,19 @@ export class GameEngine {
 
     if (best) {
       const dmg = this.activePowerUps.insta_kill > 0 ? 999999 : 150;
-      const killed = this.damageZombie(best, dmg, false, true);
+      let killed = false;
+      if (this.coop.role === 'client') {
+        this.coop.broadcast({
+          type: 'hit',
+          shooterId: this.coop.localId,
+          zombieId: best.id,
+          damage: dmg,
+          headshot: false,
+          isKnife: true,
+        });
+      } else {
+        killed = this.damageZombie(best, dmg, false, true);
+      }
       this.audio.playKnifeSwing(true);
       this.particles.burstBlood(new THREE.Vector3(best.x, best.y + 1.2, best.z), killed);
       this.hitmarkerKind = killed ? 'kill' : 'normal';
@@ -1587,16 +2280,13 @@ export class GameEngine {
   }
 
   private throwGrenade(): void {
-    if (this.grenades <= 0 || this.grenadeCooldown > 0 || this.phase !== 'playing') return;
+    if (this.downed || this.grenades <= 0 || this.grenadeCooldown > 0 || this.phase !== 'playing') return;
     this.grenades--;
     this.grenadeCooldown = 0.7;
 
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.11, 8, 8),
-      new THREE.MeshStandardMaterial({ color: 0x3b4d32, roughness: 0.7, emissive: 0xef4444, emissiveIntensity: 0.5 })
-    );
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-    const start = this.camera.position.clone().addScaledVector(fwd, 0.55);
+    const { group: mesh, fuseSpark } = createRealisticGrenadeGroup();
+    const fwd = this.tmpDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    const start = this.tmpVec.copy(this.camera.position).addScaledVector(fwd, 0.55);
     mesh.position.copy(start);
     this.scene.add(mesh);
 
@@ -1607,6 +2297,7 @@ export class GameEngine {
 
     this.thrownGrenades.push({
       mesh,
+      fuseSpark,
       body,
       x: start.x,
       y: start.y,
@@ -1617,6 +2308,18 @@ export class GameEngine {
       fuse: 2.1,
       lastBounceSound: 0,
     });
+    if (this.coop.role !== 'solo') {
+      this.coop.broadcast({
+        type: 'grenade',
+        id: this.coop.localId,
+        x: round2(start.x),
+        y: round2(start.y),
+        z: round2(start.z),
+        vx: round2(vx),
+        vy: round2(vy),
+        vz: round2(vz),
+      });
+    }
     this.audio.playGrenadeThrow();
   }
 
@@ -1625,6 +2328,9 @@ export class GameEngine {
       const g = this.thrownGrenades[i];
       g.fuse -= dt;
       g.lastBounceSound = Math.max(0, g.lastBounceSound - dt);
+      // Fast flickering fuse spark accelerates as detonation nears
+      const blinkHz = g.fuse < 0.7 ? 24 : 10;
+      g.fuseSpark.visible = Math.sin(this.worldTime * blinkHz) > -0.2;
 
       if (g.body) {
         const t = g.body.translation();
@@ -1669,15 +2375,19 @@ export class GameEngine {
       }
 
       if (g.fuse <= 0) {
-        const pos = new THREE.Vector3(g.x, g.y + 0.15, g.z);
+        const pos = this.tmpVec.set(g.x, g.y + 0.15, g.z);
         this.particles.burstExplosion(pos, 0xff6b21, 5.2);
         this.particles.burstQuarksExplosion(pos, 1.15);
         this.physics.spawnGoreChunks(pos, 5);
         // Project a scorched blast mark onto the nearest floor mesh underneath
-        const floorRc = new THREE.Raycaster(pos.clone().add(new THREE.Vector3(0, 0.4, 0)), new THREE.Vector3(0, -1, 0), 0, 2.0);
-        const fHits = floorRc.intersectObjects(this.builtMap.bulletMeshes, false);
+        this.tmpHeadCenter.set(pos.x, pos.y + 0.4, pos.z);
+        this.tmpDir.set(0, -1, 0);
+        this.auxRaycaster.set(this.tmpHeadCenter, this.tmpDir);
+        this.auxRaycaster.near = 0;
+        this.auxRaycaster.far = 2.0;
+        const fHits = this.auxRaycaster.intersectObjects(this.builtMap.bulletMeshes, false);
         if (fHits.length > 0 && fHits[0].object instanceof THREE.Mesh && fHits[0].face) {
-          const n = fHits[0].face.normal.clone().transformDirection(fHits[0].object.matrixWorld);
+          const n = this.tmpNormal.copy(fHits[0].face.normal).transformDirection(fHits[0].object.matrixWorld);
           this.particles.addProjectedDecal(fHits[0].object, fHits[0].point, n, 'scorch', 2.2);
         }
         this.audio.playExplosion(pos.distanceTo(this.camera.position), { x: pos.x, y: pos.y, z: pos.z });
@@ -1700,13 +2410,24 @@ export class GameEngine {
         hits++;
         const falloff = 1 - (d / radius) * 0.55;
         const actual = this.activePowerUps.insta_kill > 0 ? 999999 : dmg * falloff;
-        if (this.damageZombie(z, actual, false, knife)) kills++;
+        if (this.coop.role === 'client') {
+          this.coop.broadcast({
+            type: 'hit',
+            shooterId: this.coop.localId,
+            zombieId: z.id,
+            damage: actual,
+            headshot: false,
+            isKnife: knife,
+          });
+        } else if (this.damageZombie(z, actual, false, knife)) {
+          kills++;
+        }
       }
     }
     return { hits, kills };
   }
 
-  private damageZombie(z: ZombieEntity, amount: number, headshot: boolean, isKnife: boolean): boolean {
+  private damageZombie(z: ZombieEntity, amount: number, headshot: boolean, isKnife: boolean, killerId?: string): boolean {
     if (z.state === 'dying') return false;
     z.hp -= amount;
     z.hitFlash = 0.12;
@@ -1714,27 +2435,62 @@ export class GameEngine {
       playZombieAnim(z.rig, 'hit');
     }
     if (z.hp > 0) {
-      this.audio.playZombieHurt(z.archetype, { x: z.x, y: z.y + 1.3, z: z.z });
+      this.audio.playZombieHurt(
+        z.archetype,
+        { x: z.x, y: z.y + 1.3, z: z.z },
+        this.isBlockedByClosedDoor(this.px, this.pz, z.x, z.z)
+      );
     }
+
+    const isRemoteKiller = Boolean(killerId && killerId !== this.coop.localId);
+    const rewardPoints = (pts: number): void => {
+      if (isRemoteKiller && killerId) {
+        const diffMult = DIFFICULTIES[this.settings.difficulty].pointsMult;
+        const doubleMult = this.activePowerUps.double_points > 0 ? 2 : 1;
+        this.coop.sendTo(killerId, {
+          type: 'pts',
+          targetId: killerId,
+          amount: Math.round(pts * diffMult * doubleMult),
+        });
+      } else {
+        this.addPoints(pts, true);
+      }
+    };
 
     if (z.hp <= 0) {
       z.state = 'dying';
       z.deathTimer = z.rig.isGlb ? 1.55 : 0.9;
       if (z.rig.isGlb) playZombieAnim(z.rig, 'death');
       this.audio.playZombieDeath(z.archetype, { x: z.x, y: z.y + 1.2, z: z.z });
-      this.kills++;
-      if (headshot) this.headshots++;
+      if (!isRemoteKiller) {
+        this.kills++;
+        if (headshot) this.headshots++;
+      }
+      if (this.coop.role === 'host') {
+        this.coop.broadcast({
+          type: 'zdie',
+          zombieId: z.id,
+          killerId: killerId ?? this.coop.localId,
+          headshot,
+          isKnife,
+          x: round2(z.x),
+          y: round2(z.y),
+          z: round2(z.z),
+        });
+      }
       this.particles.addBloodPool(z.x, z.z);
-      const killPos = new THREE.Vector3(z.x, z.y + (headshot ? z.rig.headCenterY : z.rig.bodyMaxY * 0.55), z.z);
-      const impDir = new THREE.Vector3(z.x - this.px, 0, z.z - this.pz).normalize();
+      const killPos = this.tmpVec.set(z.x, z.y + (headshot ? z.rig.headCenterY : z.rig.bodyMaxY * 0.55), z.z);
+      const impDir = this.tmpDir.set(z.x - this.px, 0, z.z - this.pz).normalize();
       this.particles.burstGoreGibs(killPos, headshot || isKnife || z.archetype === 'brute');
       this.physics.spawnGoreChunks(killPos, headshot || z.archetype === 'brute' ? 7 : 4, impDir);
       // Conformed DecalGeometry blood splatter on nearby wall behind zombie on lethal hit
       if (headshot || isKnife) {
-        const bRc = new THREE.Raycaster(killPos, impDir, 0, 3.0);
-        const bHits = bRc.intersectObjects(this.builtMap.bulletMeshes, false);
+        this.auxRaycaster.set(killPos, impDir);
+        this.auxRaycaster.near = 0;
+        this.auxRaycaster.far = 3.0;
+        const bHits = this.auxRaycaster.intersectObjects(this.builtMap.bulletMeshes, false);
         if (bHits.length > 0 && bHits[0].object instanceof THREE.Mesh && bHits[0].face) {
-          const n = bHits[0].face.normal.clone().transformDirection(bHits[0].object.matrixWorld);
+          const n = this.tmpNormal.copy(bHits[0].face.normal).transformDirection(bHits[0].object.matrixWorld);
           this.particles.addProjectedDecal(bHits[0].object, bHits[0].point, n, 'blood', headshot ? 1.1 : 0.75);
         }
       }
@@ -1742,7 +2498,7 @@ export class GameEngine {
       z.knockVX = impDir.x * (headshot ? 4.8 : 2.6);
       z.knockVZ = impDir.z * (headshot ? 4.8 : 2.6);
       const pts = isKnife ? 130 : headshot ? 100 : z.archetype === 'brute' ? 200 : 50;
-      this.addPoints(pts, true);
+      rewardPoints(pts);
 
       // Volatile bloated / crawler toxic death splash (unless headshot!)
       if ((z.archetype === 'crawler' || z.archetype === 'bloated') && !headshot) {
@@ -1750,37 +2506,47 @@ export class GameEngine {
       }
 
       // Power-up drops (guaranteed on brute kill, ~6% chance otherwise!)
-      if (z.archetype === 'brute' || Math.random() < 0.065) {
+      if (this.coop.role !== 'client' && (z.archetype === 'brute' || Math.random() < 0.065)) {
         this.spawnPowerUp(z.x, z.z);
       }
       return true;
     }
 
     // +10 points per non-lethal hit (authentic NZ:P / CoD economy!)
-    this.addPoints(10, true);
+    rewardPoints(10);
     return false;
   }
 
   private spawnPowerUp(x: number, z: number, forced?: PowerUpType): void {
     const types: PowerUpType[] = ['max_ammo', 'insta_kill', 'double_points', 'nuke', 'carpenter'];
     const type = forced ?? types[Math.floor(Math.random() * types.length)];
-    const color = POWERUP_COLORS[type];
+    const puId = this.nextPowerUpId++;
+    this.spawnPowerUpLocal(puId, type, x, z);
+    if (this.coop.role === 'host') {
+      this.coop.broadcast({ type: 'pu_spawn', puId, puType: type, x: round2(x), z: round2(z) });
+    }
+  }
+
+  private spawnPowerUpLocal(id: number, type: PowerUpType, x: number, z: number): void {
+    let mats = this.powerUpMats.get(type);
+    if (!mats) {
+      const color = POWERUP_COLORS[type];
+      mats = {
+        core: new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 2.2, roughness: 0.2 }),
+        ring: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 }),
+      };
+      this.powerUpMats.set(type, mats);
+    }
 
     const group = new THREE.Group();
-    const core = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.32, 0),
-      new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 2.2, roughness: 0.2 })
-    );
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.45, 0.04, 8, 20),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 })
-    );
+    const core = new THREE.Mesh(this.powerUpCoreGeo, mats.core);
+    const ring = new THREE.Mesh(this.powerUpRingGeo, mats.ring);
     ring.rotation.x = Math.PI / 2;
     group.add(core, ring);
     group.position.set(x, 0.9, z);
     this.scene.add(group);
 
-    this.powerUps.push({ type, mesh: group, x, y: 0.9, z, life: 22, phase: Math.random() * 6 });
+    this.powerUps.push({ id, type, mesh: group, x, y: 0.9, z, life: 22, phase: Math.random() * 6 });
   }
 
   private updatePowerUps(dt: number): void {
@@ -1797,7 +2563,7 @@ export class GameEngine {
       p.mesh.visible = p.life > 4 || Math.floor(p.life * 6) % 2 === 0;
 
       if (Math.hypot(p.x - this.px, p.z - this.pz) < 1.55) {
-        this.activatePowerUp(p.type);
+        this.activatePowerUp(p.type, p.id);
         this.scene.remove(p.mesh);
         this.powerUps.splice(i, 1);
         continue;
@@ -1809,7 +2575,14 @@ export class GameEngine {
     }
   }
 
-  private activatePowerUp(type: PowerUpType): void {
+  private activatePowerUp(type: PowerUpType, puId?: number): void {
+    if (this.coop.role !== 'solo' && puId !== undefined) {
+      this.coop.broadcast({ type: 'pu_take', puId, takerId: this.coop.localId, puType: type });
+    }
+    this.applyPowerUpEffect(type);
+  }
+
+  private applyPowerUpEffect(type: PowerUpType): void {
     this.audio.playPowerUp();
     this.pushPopup(POWERUP_LABELS[type], 'powerup', `#${POWERUP_COLORS[type].toString(16).padStart(6, '0')}`);
 
@@ -1847,7 +2620,8 @@ export class GameEngine {
   }
 
   private updateWaveSpawner(dt: number): void {
-    const alive = this.zombies.filter((z) => z.state !== 'dying').length;
+    if (this.coop.role === 'client') return;
+    const alive = this.countAliveZombies();
     const cap = computeMaxActiveZombies(this.round, DIFFICULTIES[this.settings.difficulty].spawnCapBonus);
 
     if (this.zombiesToSpawn > 0 && alive < cap) {
@@ -1891,6 +2665,7 @@ export class GameEngine {
     }
 
     const rig = createZombieRig(archetype, this.currentMapId);
+    bindHeightFogToObject(rig.root);
     const baseHp = computeZombieHealth(this.round, diff.healthMult);
     const hp =
       archetype === 'brute'
@@ -1980,7 +2755,63 @@ export class GameEngine {
   }
 
   private updateZombies(dt: number): void {
+    // Co-op clients interpolate host's authoritative zombie snapshots instead of simulating AI locally
+    if (this.coop.role === 'client') {
+      const lk = Math.min(1, dt * 12);
+      for (let i = this.zombies.length - 1; i >= 0; i--) {
+        const z = this.zombies[i];
+        if (z.hitFlash > 0) {
+          z.hitFlash -= dt;
+          for (const m of z.rig.bodyMaterials) {
+            m.emissive.setHex(z.hitFlash > 0 ? 0x6b1414 : z.archetype === 'crawler' ? 0x284b0f : 0x000000);
+            m.emissiveIntensity = z.hitFlash > 0 ? 0.9 : z.archetype === 'crawler' ? 0.55 : 0;
+          }
+        }
+        if (z.state === 'dying') {
+          z.deathTimer -= dt;
+          if (z.rig.isGlb && z.rig.mixer) {
+            z.rig.mixer.update(dt);
+            if (z.deathTimer < 0.35) z.rig.root.position.y = THREE.MathUtils.lerp(z.rig.root.position.y, -0.45, dt * 4);
+          } else {
+            z.rig.root.rotation.x = THREE.MathUtils.lerp(z.rig.root.rotation.x, -Math.PI / 2.1, dt * 7);
+          }
+          if (z.deathTimer <= 0) {
+            this.disposeZombieRig(z);
+            this.zombies.splice(i, 1);
+          }
+          continue;
+        }
+        if (z.netTargetX !== undefined && z.netTargetZ !== undefined) {
+          z.x = THREE.MathUtils.lerp(z.x, z.netTargetX, lk);
+          z.y = THREE.MathUtils.lerp(z.y, z.netTargetY ?? 0, lk);
+          z.z = THREE.MathUtils.lerp(z.z, z.netTargetZ, lk);
+          z.yaw = z.netTargetYaw ?? z.yaw;
+        }
+        z.rig.root.position.set(z.x, z.y, z.z);
+        z.rig.root.rotation.set(0, z.yaw, 0);
+        if (z.rig.isGlb && z.rig.mixer) {
+          if (z.state === 'breaking_window') playZombieAnim(z.rig, 'attack');
+          else if (z.archetype === 'crawler') playZombieAnim(z.rig, 'crawl');
+          else if (z.archetype === 'runner' || z.archetype === 'hound') playZombieAnim(z.rig, 'run');
+          else playZombieAnim(z.rig, 'walk');
+          z.rig.mixer.update(dt);
+        }
+      }
+      return;
+    }
+
     const trapBox = this.blueprint.trap;
+    const squadPlayers = this.coop.role === 'host' ? this.getAllSquadPlayers() : null;
+    // Sync yuka crowd vehicles once per frame (O(N) instead of O(N²)!)
+    while (this.yukaVehicles.length < this.zombies.length) {
+      this.yukaVehicles.push(new Vehicle());
+    }
+    for (let k = 0; k < this.zombies.length; k++) {
+      const zk = this.zombies[k];
+      const vk = this.yukaVehicles[k];
+      vk.position.set(zk.x, 0, zk.z);
+      vk.boundingRadius = zk.rig.hitRadius;
+    }
 
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
@@ -2010,8 +2841,7 @@ export class GameEngine {
           z.rig.root.position.y = THREE.MathUtils.lerp(z.rig.root.position.y, -0.3, dt * 4);
         }
         if (z.deathTimer <= 0) {
-          this.scene.remove(z.rig.root);
-          z.rig.bodyMaterials.forEach((m) => m.dispose());
+          this.disposeZombieRig(z);
           this.zombies.splice(i, 1);
         }
         continue;
@@ -2085,6 +2915,9 @@ export class GameEngine {
             this.particles.burstWoodSplinters(bPos, 7);
             this.physics.spawnFlyingPlank(bPos, w.spec.dirX, w.spec.dirZ);
             this.audio.playBoardEvent(false, { x: w.spec.x, y: 1.5, z: w.spec.z });
+            if (this.coop.role === 'host') {
+              this.coop.broadcast({ type: 'board', windowId: w.spec.id, boardCount: w.boardCount });
+            }
           }
         } else {
           z.state = 'vaulting';
@@ -2133,13 +2966,18 @@ export class GameEngine {
           this.audio.playZombieVaultLand({ x: z.x, y: 0.2, z: z.z }, z.archetype === 'brute');
         }
       } else {
-        // CHASING PLAYER — uses BFS Flow-Field to route around walls & closed doors!
-        const distToPlayer = Math.hypot(this.px - z.x, this.pz - z.z);
-        if (distToPlayer < 2.2) {
-          targetDirX = (this.px - z.x) / Math.max(0.01, distToPlayer);
-          targetDirZ = (this.pz - z.z) / Math.max(0.01, distToPlayer);
+        // CHASING PLAYER — host targets nearest alive squadmate; solo uses flow-field toward local player
+        const chaseTarget =
+          squadPlayers ? pickNearestAliveTarget(z.x, z.z, squadPlayers) : { id: this.coop.localId, x: this.px, z: this.pz, dist: Math.hypot(this.px - z.x, this.pz - z.z) };
+        const tx = chaseTarget ? chaseTarget.x : this.px;
+        const tz = chaseTarget ? chaseTarget.z : this.pz;
+        const isLocalTarget = !chaseTarget || chaseTarget.id === this.coop.localId;
+        const distToPlayer = chaseTarget ? chaseTarget.dist : Math.hypot(this.px - z.x, this.pz - z.z);
+        if (distToPlayer < 2.2 || !isLocalTarget) {
+          targetDirX = (tx - z.x) / Math.max(0.01, distToPlayer);
+          targetDirZ = (tz - z.z) / Math.max(0.01, distToPlayer);
         } else {
-          const flow = this.pathfinder.getDirection(z.x, z.z);
+          const flow = this.pathfinder.getDirectionInto(z.x, z.z, this.tmpFlow);
           if (flow.reachable) {
             // Subtle multi-lane flanking offset so hordes split around pillars & boxcars
             const flankWeight = distToPlayer > 3.6 ? z.flankBias * 0.55 : 0;
@@ -2149,32 +2987,31 @@ export class GameEngine {
             targetDirX = fx / fLen;
             targetDirZ = fz / fLen;
           } else {
-            targetDirX = (this.px - z.x) / Math.max(0.01, distToPlayer);
-            targetDirZ = (this.pz - z.z) / Math.max(0.01, distToPlayer);
+            targetDirX = (tx - z.x) / Math.max(0.01, distToPlayer);
+            targetDirZ = (tz - z.z) / Math.max(0.01, distToPlayer);
           }
         }
 
         // Melee attack when close (and NOT separated by a locked door!)
-        const doorBlocked = this.isBlockedByClosedDoor(this.px, this.pz, z.x, z.z);
-        if (!doorBlocked && distToPlayer < (z.archetype === 'brute' ? 1.8 : 1.48)) {
+        const doorBlocked = this.isBlockedByClosedDoor(tx, tz, z.x, z.z);
+        if (chaseTarget && !doorBlocked && distToPlayer < (z.archetype === 'brute' ? 1.8 : 1.48)) {
           z.attackTimer -= dt;
           if (z.attackTimer <= 0) {
             z.attackTimer = 0.95;
             this.audio.playZombieAttack(z.archetype, { x: z.x, y: z.y + 1.4, z: z.z });
-            this.applyDamageToPlayer(z.damage);
+            if (isLocalTarget) {
+              this.applyDamageToPlayer(z.damage);
+            } else {
+              this.coop.sendTo(chaseTarget.id, { type: 'zhit', targetId: chaseTarget.id, damage: z.damage });
+            }
           }
         } else {
           z.attackTimer = Math.max(0.2, z.attackTimer - dt * 0.5);
         }
       }
 
-      // Crowd separation powered by `yuka` SeparationBehavior so hordes fan out smoothly!
-      while (this.yukaVehicles.length < this.zombies.length) {
-        this.yukaVehicles.push(new Vehicle());
-      }
+      // Crowd separation powered by `yuka` SeparationBehavior (positions pre-synced once per frame!)
       const veh = this.yukaVehicles[i];
-      veh.position.set(z.x, 0, z.z);
-      veh.boundingRadius = z.rig.hitRadius;
       veh.neighbors.length = 0;
       for (let j = 0; j < this.zombies.length; j++) {
         if (j === i) continue;
@@ -2183,9 +3020,7 @@ export class GameEngine {
         const dx = z.x - other.x;
         const dz = z.z - other.z;
         if (dx * dx + dz * dz < 1.8) {
-          const ov = this.yukaVehicles[j];
-          ov.position.set(other.x, 0, other.z);
-          veh.neighbors.push(ov);
+          veh.neighbors.push(this.yukaVehicles[j]);
         }
       }
       let sepX = 0;
@@ -2302,11 +3137,33 @@ export class GameEngine {
     }
   }
 
+  private triggerGameOver(): void {
+    this.health = 0;
+    this.downed = false;
+    this.phase = 'gameover';
+    this.needsStaticRender = true;
+    this.audio.playGameOver();
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+    const { isNewHighScore } = recordLeaderboardEntry({
+      mapId: this.currentMapId,
+      difficulty: this.settings.difficulty,
+      round: this.round,
+      kills: this.kills,
+      headshots: this.headshots,
+      score: this.totalScore,
+    });
+    this.isNewHighScore = isNewHighScore;
+    this.emitHud(true);
+  }
+
   private applyDamageToPlayer(dmg: number): void {
-    if (this.phase !== 'playing' || this.godMode) return;
+    if (this.phase !== 'playing' || this.godMode || this.downed) return;
     this.health -= dmg;
     this.timeSinceHit = 0;
     this.damageAlpha = Math.min(1, this.damageAlpha + 0.65);
+    this.glitchPulse = Math.max(this.glitchPulse, dmg >= 30 ? 0.16 : 0.1);
     this.screenShake = Math.max(this.screenShake, 0.16);
     this.audio.playPlayerDamage();
 
@@ -2333,22 +3190,18 @@ export class GameEngine {
         return;
       }
 
-      this.health = 0;
-      this.phase = 'gameover';
-      this.audio.playGameOver();
-      if (document.pointerLockElement === this.renderer.domElement) {
-        document.exitPointerLock?.();
+      // In co-op, enter 30s downed state so a teammate can revive you!
+      if (this.coop.role !== 'solo' && this.coop.connectedCount > 1) {
+        this.health = 0;
+        this.downed = true;
+        this.bleedoutTimer = 30;
+        this.pushPopup('DOWNED — WAIT FOR REVIVE', 'warning', '#ef4444');
+        this.emitHud(true);
+        if (this.coop.role === 'host') this.checkSquadWipe();
+        return;
       }
-      const { isNewHighScore } = recordLeaderboardEntry({
-        mapId: this.currentMapId,
-        difficulty: this.settings.difficulty,
-        round: this.round,
-        kills: this.kills,
-        headshots: this.headshots,
-        score: this.totalScore,
-      });
-      this.isNewHighScore = isNewHighScore;
-      this.emitHud(true);
+
+      this.triggerGameOver();
     }
   }
 
@@ -2424,6 +3277,9 @@ export class GameEngine {
         this.boxTimer = 9.0;
         this.showBoxWeapon(this.boxResultWeapon);
         this.audio.playPurchase();
+        if (this.coop.role !== 'solo') {
+          this.coop.broadcast({ type: 'box', state: 'ready', weaponId: this.boxResultWeapon });
+        }
       }
     } else if (this.boxState === 'ready') {
       this.boxTimer -= dt;
@@ -2440,6 +3296,7 @@ export class GameEngine {
       if (this.boxTimer <= 0) {
         this.boxState = 'idle';
         this.clearBoxDisplay();
+        if (this.coop.role !== 'solo') this.coop.broadcast({ type: 'box', state: 'idle' });
       }
     }
   }
@@ -2459,6 +3316,30 @@ export class GameEngine {
         best = { prompt, dist: d, action };
       }
     };
+
+    // Downed teammates (highest priority co-op revive prompt!)
+    if (!this.downed && this.coop.role !== 'solo') {
+      for (const [peerId, av] of this.remoteAvatars) {
+        if (av.state !== 'downed') continue;
+        const pct = this.reviveHoldTargetId === peerId ? Math.round(this.reviveHoldProgress * 100) : 0;
+        consider(
+          av.targetX,
+          av.targetZ,
+          2.6,
+          {
+            id: `revive_${peerId}`,
+            label: pct > 0 ? `REVIVING TEAMMATE (${pct}%)` : 'HOLD [E] TO REVIVE TEAMMATE',
+            sublabel: 'STAND CLOSE & HOLD E',
+            canAfford: true,
+            key: 'E',
+            progress: pct / 100,
+          },
+          () => {
+            this.reviveHoldTargetId = peerId;
+          }
+        );
+      }
+    }
 
     // Doors
     for (const door of this.builtMap.doors) {
@@ -2505,6 +3386,9 @@ export class GameEngine {
             win.boards[win.boardCount].visible = true;
             win.boardCount++;
             this.audio.playBoardEvent(true, { x: win.spec.x, y: 1.5, z: win.spec.z });
+            if (this.coop.role !== 'solo') {
+              this.coop.broadcast({ type: 'board', windowId: win.spec.id, boardCount: win.boardCount });
+            }
             if (win.repairedThisRound < 8) {
               win.repairedThisRound++;
               this.addPoints(10, true);
@@ -2540,11 +3424,37 @@ export class GameEngine {
       }
     );
 
+    // Frag Grenade Wall-Buy right beside Health Kit (50 PTS, holds up to 5)
+    const grPos = this.builtMap.grenadePos;
+    const grFull = this.grenades >= MAX_GRENADES;
+    consider(
+      grPos.x,
+      grPos.z,
+      2.6,
+      {
+        id: 'wb_grenade',
+        label: grFull ? `GRENADES FULL (${this.grenades}/${MAX_GRENADES})` : 'BUY FRAG GRENADE',
+        sublabel: 'PRESS [G] TO THROW',
+        cost: grFull ? undefined : GRENADE_COST,
+        canAfford: !grFull && this.points >= GRENADE_COST,
+        key: 'E',
+      },
+      () => {
+        if (this.grenades >= MAX_GRENADES) return this.audio.playErrorBuzz();
+        if (this.points < GRENADE_COST) return this.audio.playErrorBuzz();
+        this.points -= GRENADE_COST;
+        this.grenades = Math.min(MAX_GRENADES, this.grenades + 1);
+        this.audio.playPurchase();
+        this.pushPopup(`+1 FRAG GRENADE (${this.grenades}/${MAX_GRENADES})`, 'powerup', '#fbbf24');
+        this.emitHud(true);
+      }
+    );
+
     // Wall-Buy Weapons / Ammo Refill
     for (const wb of this.builtMap.wallBuys) {
       const def = WEAPONS[wb.spec.weaponId];
       const owned = this.inventory.find((w) => w.defId === wb.spec.weaponId);
-      const cost = owned ? (owned.upgraded ? def.papAmmoCost ?? 4500 : def.ammoCost ?? 500) : def.wallCost ?? 1000;
+      const cost = owned ? (owned.upgraded ? def.papAmmoCost ?? 2250 : def.ammoCost ?? 250) : def.wallCost ?? 500;
       consider(
         wb.pos.x,
         wb.pos.z,
@@ -2644,6 +3554,7 @@ export class GameEngine {
           this.boxCycleTimer = 0.05;
           this.boxResultWeapon = pickRandomBoxWeapon(this.inventory.map((w) => w.defId));
           this.audio.playMysteryBoxOpen({ x: mbPos.x, y: 1.0, z: mbPos.z });
+          if (this.coop.role !== 'solo') this.coop.broadcast({ type: 'box', state: 'spinning' });
         }
       );
     } else if (this.boxState === 'ready') {
@@ -2713,6 +3624,7 @@ export class GameEngine {
           this.builtMap.trap.timer = 18;
           this.audio.playPowerOn();
           this.pushPopup('ARC TRAP ENGAGED', 'powerup', '#38bdf8');
+          if (this.coop.role !== 'solo') this.coop.broadcast({ type: 'trap', active: true, timer: 18 });
         }
       );
     }
@@ -2738,6 +3650,7 @@ export class GameEngine {
   private updateTimersAndFeedback(dt: number): void {
     this.screenShake = Math.max(0, this.screenShake - dt * 1.1);
     this.damageAlpha = Math.max(0, this.damageAlpha - dt * 0.85);
+    this.glitchPulse = Math.max(0, this.glitchPulse - dt);
     this.healPulse = Math.max(0, this.healPulse - dt * 1.6);
     this.nukeFlash = Math.max(0, this.nukeFlash - dt * 1.4);
     this.hitmarkerAlpha = Math.max(0, this.hitmarkerAlpha - dt * 4.2);
@@ -2814,7 +3727,7 @@ export class GameEngine {
       round: this.round,
       roundFlash: this.roundFlash,
       isHoundRound: this.isHoundRound,
-      zombiesRemaining: this.zombiesToSpawn + this.zombies.filter((z) => z.state !== 'dying').length,
+      zombiesRemaining: this.zombiesToSpawn + this.countAliveZombies(),
       points: this.points,
       totalScore: this.totalScore,
       kills: this.kills,
@@ -2851,6 +3764,9 @@ export class GameEngine {
       zoneName: this.getCurrentZoneName(),
       pointerLocked: this.pointerLocked,
       isNewHighScore: this.isNewHighScore,
+      coopCount: this.coop.connectedCount,
+      isDowned: this.downed,
+      bleedoutTimer: this.bleedoutTimer,
     });
   }
 
@@ -2868,11 +3784,11 @@ export class GameEngine {
 
     if (this.phase !== 'playing') return;
 
-    // Secret cheat code buffer (typing "kamil" grants +9,999,999 points)
+    // Secret cheat codes (STRICTLY disabled during co-op multiplayer!)
     const target = e.target as HTMLElement | null;
     const isTypingInField =
       target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
-    if (!isTypingInField && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+    if (this.coop.role === 'solo' && !isTypingInField && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
       this.cheatBuffer = (this.cheatBuffer + e.key.toLowerCase()).slice(-16);
       if (this.cheatBuffer.endsWith('kamil')) {
         this.cheatBuffer = '';
@@ -2902,10 +3818,7 @@ export class GameEngine {
         this.emitHud(true);
       } else if (this.cheatBuffer.endsWith('hound')) {
         this.cheatBuffer = '';
-        for (const z of this.zombies) {
-          this.scene.remove(z.rig.root);
-          z.rig.bodyMaterials.forEach((m) => m.dispose());
-        }
+        for (const z of this.zombies) this.disposeZombieRig(z);
         this.zombies = [];
         this.betweenRoundTimer = 0;
         this.startRound(5);
@@ -3013,12 +3926,31 @@ export class GameEngine {
     this.emitHud(true);
   };
 
+  private onVisibilityChange = (): void => {
+    const hidden = document.hidden;
+    this.tabHidden = hidden;
+    this.audio.setTabHidden(hidden);
+    if (hidden) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+      this.mouseDownLeft = false;
+      this.mouseDownRight = false;
+      this.keys.clear();
+    } else if (!this.disposed && this.rafId === 0) {
+      this.lastTime = performance.now();
+      this.needsStaticRender = true;
+      this.rafId = requestAnimationFrame(this.loop);
+    }
+  };
+
   private resize = (): void => {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
+    this.applyGraphicsSettings();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.pipeline.setSize(w, h);
+    this.needsStaticRender = true;
   };
 
   private bindEvents(): void {
@@ -3031,6 +3963,7 @@ export class GameEngine {
     window.addEventListener('wheel', this.onWheel, { passive: true });
     window.addEventListener('contextmenu', this.onContextMenu);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   private initGroundFogTexture(): void {
@@ -3058,10 +3991,12 @@ export class GameEngine {
   }
 
   private rebuildGroundFogSheets(): void {
+    let sharedGeo: THREE.BufferGeometry | null = null;
     while (this.groundFogGroup.children.length > 0) {
       const child = this.groundFogGroup.children.pop() as THREE.Mesh;
-      child.geometry.dispose();
+      if (!sharedGeo) sharedGeo = child.geometry;
     }
+    sharedGeo?.dispose();
     this.groundFogSheets = [];
     if (!this.groundFogMat) return;
     const count = this.settings.graphics === 'low' ? 8 : this.settings.graphics === 'medium' ? 14 : 20;
@@ -3090,8 +4025,10 @@ export class GameEngine {
 
   public dispose(): void {
     this.disposed = true;
-    this.groundFogTex?.dispose();
-    this.groundFogMat?.dispose();
+    if (this.roundFlashTimer !== null) {
+      window.clearTimeout(this.roundFlashTimer);
+      this.roundFlashTimer = null;
+    }
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('keydown', this.onKeyDown);
@@ -3102,7 +4039,25 @@ export class GameEngine {
     window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('contextmenu', this.onContextMenu);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.clearDynamicEntities();
+    this.builtMap?.dispose();
+    this.lightning?.dispose();
+    let fogGeo: THREE.BufferGeometry | null = null;
+    while (this.groundFogGroup.children.length > 0) {
+      const child = this.groundFogGroup.children.pop() as THREE.Mesh;
+      if (!fogGeo) fogGeo = child.geometry;
+    }
+    fogGeo?.dispose();
+    this.groundFogTex?.dispose();
+    this.groundFogMat?.dispose();
+    disposeGrenadeAssets();
+    this.powerUpCoreGeo.dispose();
+    this.powerUpRingGeo.dispose();
+    this.powerUpMats.forEach((pm) => { pm.core.dispose(); pm.ring.dispose(); });
+    this.powerUpMats.clear();
+    for (const av of this.remoteAvatars.values()) this.disposeRemoteAvatar(av);
+    this.remoteAvatars.clear();
     this.coop?.disconnect();
     this.physics?.dispose();
     this.particles?.dispose();
