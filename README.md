@@ -6,72 +6,150 @@
 
 **Hold the line. They do not stop.**
 
-A gritty, browser-based 3D first-person zombie survival game built independently in **TypeScript**, **Three.js**, **Vite**, and **Web Audio API** — featuring **13 animated horror models**, a **rigged CC0 modern military operator co-op avatar (`player_operator.glb`, 705 KB meshopt+WebP)**, **all 7 ballistic guns upgraded to realistic PBR models (incl. PKP Pecheneg LMG & drum-mag auto)**, **`N8AO` contact shadows**, **`three-good-godrays` volumetric moonlight**, **`three.quarks` GPU particles + `DecalGeometry` splatters**, **`Rapier` WASM rigid-body physics**, **zero-setup MQTT-over-WSS 2–4 player cross-network co-op**, **`meshoptimizer` GLB compression**, and **100 real spatial audio recordings**.
+An independent browser-based 3D first-person zombie survival horror game built in **TypeScript**, **Three.js**, **Vite**, and **Web Audio API**.
 
 <p>
-  <a href="https://nacht-zero.vercel.app/"><img src="https://img.shields.io/badge/PLAY_LIVE-VERCEL-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Play Live on Vercel" /></a>
-  <a href="https://kamilahmadhashmi.github.io/nacht-zero/"><img src="https://img.shields.io/badge/PLAY_LIVE-GITHUB_PAGES-b91c1c?style=for-the-badge&logo=githubpages&logoColor=white" alt="Play Live on GitHub Pages" /></a>
-  <img src="https://img.shields.io/badge/Three.js-0.172-18181b?style=for-the-badge&logo=threedotjs&logoColor=white" alt="Three.js" />
-  <img src="https://img.shields.io/badge/TypeScript-5.7-1f2937?style=for-the-badge&logo=typescript&logoColor=38bdf8" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Vite-6.x-1f2937?style=for-the-badge&logo=vite&logoColor=f59e0b" alt="Vite" />
-  <img src="https://img.shields.io/badge/Vitest-21%2F21_PASS-14532d?style=for-the-badge&logo=vitest&logoColor=4ade80" alt="Tests Passing" />
+  <a href="https://nacht-zero.vercel.app/"><img src="https://img.shields.io/badge/PLAY-VERCEL-0a0a0a?style=for-the-badge&logo=vercel&logoColor=white" alt="Play on Vercel" /></a>
+  <a href="https://kamilahmadhashmi.github.io/nacht-zero/"><img src="https://img.shields.io/badge/PLAY-GITHUB_PAGES-991b1b?style=for-the-badge&logo=githubpages&logoColor=white" alt="Play on GitHub Pages" /></a>
+  <img src="https://img.shields.io/badge/Three.js-0.172-18181b?style=for-the-badge&logo=threedotjs&logoColor=white" alt="Three.js 0.172" />
+  <img src="https://img.shields.io/badge/TypeScript-5.7-1f2937?style=for-the-badge&logo=typescript&logoColor=38bdf8" alt="TypeScript 5.7" />
+  <img src="https://img.shields.io/badge/Vitest-23%2F23_PASS-14532d?style=for-the-badge&logo=vitest&logoColor=4ade80" alt="23 of 23 Vitest checks passing" />
 </p>
 
-**Created by [Kamil Ahmad Hashmi](https://github.com/kamilahmadhashmi)**
+Created by **[Kamil Ahmad Hashmi](https://github.com/kamilahmadhashmi)**
 
 </div>
 
 ---
 
-## Visual Showcase
+## Table of Contents
+
+- [Gameplay Preview](#gameplay-preview)
+- [Core Systems](#core-systems)
+- [Enemies & AI](#enemies--ai)
+- [Co-op Multiplayer](#co-op-multiplayer)
+- [Weapons & Combat](#weapons--combat)
+- [Ashen Depot & Economy](#ashen-depot--economy)
+- [Controls](#controls)
+- [Architecture & Tech Stack](#architecture--tech-stack)
+- [Performance & Asset Footprint](#performance--asset-footprint)
+- [Run Locally](#run-locally)
+- [Project Structure](#project-structure)
+- [Roadmap](#roadmap)
+- [Inspiration & Credits](#inspiration--credits)
+- [License & Repository Notes](#license--repository-notes)
+
+---
+
+## Gameplay Preview
 
 <p align="center">
-  <img src=".github/screenshots/weapons.png" alt="Upgraded PBR weapon arsenal with battle-scarred military arms" width="100%" />
+  <img src=".github/screenshots/gameplay.gif" alt="Live gameplay capture inside Ashen Depot showing movement, grenade throw, and Round 5 fog transition" width="88%" />
 </p>
-<p align="center"><em>All 6 upgraded PBR firearms with calibrated battle-scarred tactical arms: Service Pistol, Bolt-Action Sniper, MP5-A2, Remington 870, AK-47 &amp; PKP Pecheneg LMG</em></p>
 
-| Battle-Scarred Military Arms | Drum-Mag Buzzsaw 71 vs Viper MP-40 |
+| In-Game HUD (`[H]` Health Kits & `[G]` Grenades) | PS2 Survival-Horror vs Modern Crisp Mode |
 | :---: | :---: |
-| <img src=".github/screenshots/arms.png" alt="Battle-scarred military arms with blood-soaked bandage and glowing tritium watch" width="100%" /> | <img src=".github/screenshots/buzzsaw.png" alt="Buzzsaw 71 PBR drum-mag automatic compared against Viper MP-40" width="100%" /> |
-| *Cordura ripstop sleeves, stitched fresh lacerations, blood-soaked right-arm bandage & glowing tritium left-wrist watch* | *Dedicated `smg_buzzsaw.glb` with articulated gloved hands locked onto both the pistol grip & vertical foregrip* |
+| <img src=".github/screenshots/hud.png" alt="Ashen Depot HUD showing health bar, points, round tally, Ironhand M11, health kit badge, and grenade pips" width="100%" /> | <img src=".github/screenshots/visual-modes.png" alt="Side-by-side comparison of default PS2 Survival-Horror mode and Modern Crisp mode" width="100%" /> |
+| *Minimal tactical HUD with live FPS counter, zone status, `[H] + 5` kits, and `[G]` grenade pips* | *Fused single-pass PS2 shader (Bayer dithering, scanlines, chroma bleed, internal resolution scaling) selectable in Settings* |
 
-| Door-Frame Electric Arc Traps | 13-Model Horror Roster & Blind Stalkers |
-| :---: | :---: |
-| <img src=".github/screenshots/arc-trap.png" alt="Door-frame mounted electric arc trap bars on Outpost Kalten and Ashen Depot" width="100%" /> | <img src=".github/screenshots/stalker.png" alt="Blind Stalker creature stalking through the bunker fog" width="100%" /> |
-| *Steel jamb busbars, insulator collars & 5 dual-core plasma bars mounted flush inside the doorway* | *Every 5th round plunges the arena into 3× denser fog hunted by packs of Blind Stalkers* |
+---
+
+## Core Systems
+
+| System | Implementation |
+| :--- | :--- |
+| **Rendering & Atmosphere** | `pmndrs/postprocessing` composer, `N8AO` contact shadows, custom height-fog shader patch (`src/render/HeightFogShader.ts`), lightning silhouette flashes (`LightningSystem.ts`), low-HP/damage dread effects, and toggleable **PS2 Survival-Horror** mode (`Ps2Effect.ts`, default). |
+| **Round Progression & Fog** | Persistent slate-blue bunker fog on every round. Every **5th round (5, 10, 15, ...)** smoothly escalates to **3x fog density**, dimmer flickering lighting, colder ambience, and packs of **Blind Stalkers (Hounds)**. |
+| **Physics & Gore** | `@dimforge/rapier3d-compat` WASM rigid-body physics (`PhysicsWorld.ts`) for grenade bank-shots and flying shattered barricade planks, paired with `three.quarks` batched particles (`QuarksVfx.ts`), pooled impacts (`ParticleSystem.ts`), viscera/bone gibs, and floor blood pools. |
+| **Spatial Audio** | **102 studio-recorded `.ogg` files (`5.16 MB`)** across 5 independent buses (`master`, `sfx`, `ambience`, `ui`, `music`), pause low-pass ducking, dual indoor/outdoor convolution reverbs, HRTF 3D panning, **Google Resonance Audio** room reverb & closed-door occlusion, procedural Round-5 sub-bass drones (`ProceduralDrone.ts`), and **9 unique weapon firing profiles**. See [`AUDIO_IMPLEMENTATION_REPORT.md`](./AUDIO_IMPLEMENTATION_REPORT.md). |
+| **Title Screen & UI** | Distressed 35mm horror presentation with SVG `<feTurbulence>` eroded typography, animated film grain & projector scratches, live 3D orbit camera over Ashen Depot, and decoupled DOM controller (`HudController.ts`). |
+| **Mobile Support** | Built-in twin-stick touch controls via `nipplejs` (`TouchControls.ts`). |
+
+---
+
+## Enemies & AI
+
+Navigation uses a dynamic grid flow-field (`src/world/Pathfinder.ts`) that blocks locked doors until purchased and prevents spawns behind sealed sectors, combined with `yuka` crowd separation (`SeparationBehavior`) and flanking offsets so hordes split around pillars and the railyard boxcar.
 
 <p align="center">
-  <img src=".github/screenshots/horde.png" alt="Expanded animated zombie horror roster" width="92%" />
+  <img src=".github/screenshots/horde.png" alt="Six animated horror zombie variants from the 13-model roster" width="96%" />
+</p>
+
+| Archetype | Behavior & Threat Profile |
+| :--- | :--- |
+| **Walkers & Variants** (`soldier`, `walker`, `nurse`, `woman`, `worker`, `prisoner`, `office`) | Standard horde that strips barricade planks one by one and executes a **3-phase window climb/vault** (`src/game/ZombieModels.ts`) with tracked head hitboxes and mid-vault death drops. |
+| **Runner / Rotten** | Fast sprinters unlocked from Round 2 (`0.85x` HP, up to `1.38x` base speed). |
+| **Crawler** | Low-profile ambusher unlocked from Round 2 (`0.8x` HP, `1.12x` speed). |
+| **Bloated** | Heavy sponge unlocked from Round 3 (`1.45x` HP, `0.72x` speed). |
+| **Brute** | Armored tank unlocked from Round 4 (`3.1x` HP, `1.35x` hit damage, wide `1.8m` reach). |
+| **Blind Stalker (Hound)** | Spawns in packs every **5th round** (`0.72x` HP, up to **`7.4 m/s`** sprint, **`1.28x`** hit damage, `0.68s` attack cooldown, `1.68m` lunge reach, `0.24s` readable windup, predatory acceleration & weave). **Completely immune to the Boiler Arc Gate** and plays its own unique dying growl/roar audio (`hound_death_1.ogg` / `hound_death_2.ogg`) exactly once on death. |
+
+<p align="center">
+  <img src=".github/screenshots/stalker.png" alt="Blind Stalker creature animations: run, attack, and death" width="90%" />
 </p>
 
 ---
 
-## What Makes It Hit Hard
+## Co-op Multiplayer
 
-- **Ashen Depot (Arena)** — Wide industrial rail warehouse & open switchyard built for high-round figure-8 kiting, with **5 barricaded windows**, **2 unlockable sectors**, **all 9 wall-buys**, **50 PTS First-Aid & Grenade wall-buys**, **Pack-a-Punch Forge**, **Mystery Box**, and a **door-frame Boiler Arc Gate**.
-- **Distressed 35mm Horror Title Screen** — Eroded `Rubik Dirt` & `Staatliches` / `Special Elite` typography driven by SVG `<feTurbulence>` displacement filters, hand-scratched 4-bar blood tally mark, animated 35mm film grain, drifting projector scratches, rising ash/embers, dim bulb flicker, and a live unobstructed 3D orbit over Ashen Depot.
-- **13 Animated Horror GLBs + 3-Phase Window Vaulting** — Soldiers, walkers, runners, crawlers, armored brutes, bloated, rotten, nurse, woman, worker, prisoner, office worker, and **Blind Stalkers** — tearing planks off windows one by one before physically climbing and vaulting over the sill, with head hitbox tracking and mid-climb death drops.
-- **Persistent Fog & Every-5th-Round Nightmare** — Thick slate-blue bunker fog with drifting ground-fog banks is the default atmosphere on every round. Every **5th round (5, 10, 15, ...)** smoothly escalates to **3× fog density**, dimmed flickering lights, colder horror ambience, and Blind Stalker packs.
-- **Battle-Scarred Tactical Arms & Gore** — Cached procedural PBR olive cordura sleeves (mud, soot, dried blood, jagged fabric slashes), scarred/stitched exposed wrists, scuffed carbon gloves, blood-stained right-arm bandage, and a glowing tritium left-wrist field watch — paired with viscera/bone gib bursts and expanding floor blood pools.
-- **100 Real Studio-Recorded Spatial Audio Files (`5.1 MB`)** — 5 independent buses (`Master / SFX / Ambience / UI / Drone`), mute toggle, pause low-pass ducking, dual indoor/outdoor convolution reverbs, HRTF 3D panning, closed-door occlusion, voice capping, cooldowns, and **9 completely unique weapon firing profiles**. Full breakdown in [`AUDIO_IMPLEMENTATION_REPORT.md`](./AUDIO_IMPLEMENTATION_REPORT.md).
-- **Classic Survival Economy & Sustain** — Start with **5 Health Kits (`[H]`)** for instant max health and refill on the wall for **`100 PTS`**, flip the main breaker, drink **5 perks** (`Ironblood Tonic`, `Quicksilver Brew`, `Brass Overdrive`, `Lazarus Serum` solo self-revive, `Marathon Elixir`), spin the **Mystery Box (`950 PTS`)**, forge weapons at **Pack-a-Punch (`5000 PTS`)**, and trigger **5 spinning Power-Ups** (`Max Ammo`, `Insta-Kill`, `Double Points`, `Nuke`, `Carpenter`).
+Zero-setup **2–4 player cross-network co-op** runs directly from static hosting (Vercel or GitHub Pages) over a custom, zero-dependency **MQTT 3.1.1-over-WSS** relay client (`src/net/MqttWsRelay.ts`, primary `wss://broker.hivemq.com:8884/mqtt`, fallback `wss://broker.emqx.io:8084/mqtt`). No account, port forwarding, or backend server required.
+
+- **Lobby Flow:** Open **CO-OP**, host generates a 5-character squad code; teammates enter the code to sync into the live round.
+- **Rules:** Host-authoritative zombies (`12 Hz` snapshot sync), friendly fire **off**, cheat codes **disabled** in co-op, downed bleedout + hold-`E` teammate revive, and clean disconnect via MQTT Last Will if the host drops.
+- **Operator Avatar:** Remote squadmates render as the **Grab3D Modern Infantry Soldier** (`public/models/player_operator.glb`, CC0 1.0 — **`705 KB`**, `22,314 tris`, **1 mesh / 1 draw call**), animated with mocap `walk`/`run` legs and procedural two-handed weapon-ready upper-body poses (`aimOperatorBone`) matched to each teammate's live equipped firearm.
+
+<p align="center">
+  <img src=".github/screenshots/operator.png" alt="Rigged CC0 military operator co-op avatar showing rifle 3/4 front, side profile, and raised pistol stance" width="92%" />
+</p>
 
 ---
 
-## Arsenal (All 9 Wall-Buyable + Pack-a-Punch)
+## Weapons & Combat
 
-| Weapon | Class | Wall Cost | Ammo | PaP Ammo | Pack-a-Punch Form |
-| :--- | :--- | ---: | ---: | ---: | :--- |
-| **IRONHAND M11** | Pistol | `400 PTS` | `200` | `4500` | `DUALBREAKER` |
-| **STAHL K98** | Bolt Rifle | `500 PTS` | `250` | `4500` | `THUNDERBOLT` |
-| **VIPER MP-40** | SMG | `1000 PTS` | `500` | `4500` | `TEMPEST-X` |
-| **TRENCHER M97** | Shotgun | `1500 PTS` | `750` | `4500` | `HELLSWEEPER` |
-| **VALKYRIE STG** | Assault Rifle | `1800 PTS` | `900` | `4500` | `ARCHANGEL` |
-| **BUZZSAW 71** | Drum-Mag SMG | `2500 PTS` | `1250` | `4500` | `ANNIHILATOR` |
-| **WRAITH MG-42** | LMG | `3500 PTS` | `1750` | `4500` | `LEVIATHAN` |
-| **SOLARIS RAY-X** | Wonder Weapon | `6000 PTS` | `3000` | `5000` | `SOLARIS MK-II` |
-| **TESLA-9 VOLT** | Wonder Weapon | `8500 PTS` | `4250` | `5500` | `STORMFORGE DG-3` |
-| **First-Aid Kit** | Consumable (`5` default) | `100 PTS` | — | — | Instant max health (`[H]`) |
+All 9 weapons are wall-buyable inside Ashen Depot, upgradeable at Pack-a-Punch, and backed by unique primary firing recordings (enforced by Vitest in `tests/core.test.ts`). First-person viewmodels feature cached procedural PBR battle-scarred military sleeves, stitched wrist lacerations, blood-stained right-arm bandage, and a glowing tritium left-wrist watch (`src/game/ArmTextures.ts`).
+
+<p align="center">
+  <img src=".github/screenshots/weapons.png" alt="Upgraded PBR firearm models held by battle-scarred tactical arms" width="100%" />
+</p>
+
+| Weapon | Class | Mag / Reserve | Damage (Head) | Wall / Ammo | PaP Form | PaP Damage / Ammo |
+| :--- | :--- | :---: | :---: | :---: | :--- | :---: |
+| **IRONHAND M11** | Pistol | `8 / 80` | `32` (`2.5x`) | `200 / 100` | `DUALBREAKER` | `165` (explosive) / `2250` |
+| **STAHL K98** | Bolt Rifle | `5 / 45` | `118` (`3.2x`) | `250 / 125` | `THUNDERBOLT` | `380` / `2250` |
+| **VIPER MP-40** | SMG | `32 / 192` | `44` (`2.4x`) | `500 / 250` | `TEMPEST-X` | `115` / `2250` |
+| **TRENCHER M97** | Shotgun | `6 / 42` | `34 x 8` (`1.85x`) | `750 / 375` | `HELLSWEEPER` | `62 x 12` / `2250` |
+| **VALKYRIE STG** | Assault Rifle | `30 / 180` | `66` (`2.6x`) | `900 / 450` | `ARCHANGEL` | `165` / `2250` |
+| **BUZZSAW 71** | Drum-Mag SMG | `71 / 355` | `42` (`2.5x`) | `1250 / 625` | `ANNIHILATOR` | `105` / `2250` |
+| **WRAITH MG-42** | LMG | `100 / 400` | `78` (`2.4x`) | `1750 / 875` | `LEVIATHAN` | `195` / `2250` |
+| **SOLARIS RAY-X** | Wonder Weapon | `20 / 140` | `340` (splash) | `3000 / 1500` | `SOLARIS MK-II` | `720` (splash) / `2500` |
+| **TESLA-9 VOLT** | Wonder Weapon | `4 / 24` | `9999` (5-chain) | `4250 / 2125` | `STORMFORGE DG-3` | `9999` (9-chain) / `2750` |
+
+<p align="center">
+  <img src=".github/screenshots/arms.png" alt="Close-up of battle-scarred tactical arms, bloodied bandage, and tritium wrist watch on Buzzsaw 71" width="90%" />
+</p>
+
+---
+
+## Ashen Depot & Economy
+
+**Ashen Depot** (`depot`) connects **Loading Bay 04** (starting interior with 3 barricaded windows and figure-8 steel columns) to the open **Ashen Switchyard** (2 breach windows, central freight boxcar, Mystery Box, Pack-a-Punch Forge, and high-tier wall-buys).
+
+| Interactable | Cost | Effect |
+| :--- | :---: | :--- |
+| **West Rail Gate** | `375 PTS` | Unlocks blast door to Ashen Switchyard |
+| **East Freight Debris** | `500 PTS` | Clears debris passage to Ashen Switchyard |
+| **Boiler Arc Gate** (`depot_east_gate`) | `500 PTS` | Activates door-frame electric bars (`18s` active, `18s` cooldown). Kills normal zombies; **hounds are immune** |
+| **First-Aid Kit** (`[H]`, start `5`, max `5`) | `50 PTS` | Instant restore to max health |
+| **Frag Grenade** (`[G]`, start `2`, max `5`) | `50 PTS` | Physical bouncing grenade with fuse spark & radial blast |
+| **Mystery Box** | `475 PTS` | Weighted random weapon roll excluding held weapons |
+| **Pack-a-Punch Forge** | `2500 PTS` | Upgrades active weapon (requires main power ON) |
+| **Perks** (`5` total) | `250 – 1500 PTS` | **Lazarus Serum** (`250`, self-revive max 3), **Brass Overdrive** (`1000`, +35% ROF / +25% DMG), **Marathon Elixir** (`1000`, +25% sprint & stamina), **Ironblood Tonic** (`1250`, `100 → 250` max HP), **Quicksilver Brew** (`1500`, 50% faster reload) |
+
+<p align="center">
+  <img src=".github/screenshots/arc-trap.png" alt="Active Boiler Arc Gate electric bars mounted flush inside the Ashen Depot doorway frame" width="60%" />
+</p>
+
+**Difficulty Modes:** `RECRUIT` (`0.62x` HP, `0.78x` speed, `22` hit dmg, `1.4x` points), `SOLDIER` (`1.0x`, `50` hit dmg, default), `NIGHTMARE` (`1.35x` HP, `1.15x` speed, `55` hit dmg, `+6` spawn cap bonus).
 
 ---
 
@@ -84,50 +162,68 @@ A gritty, browser-based 3D first-person zombie survival game built independently
 | Fire | `Left Click` or `Enter` |
 | Aim Down Sights | `Right Click` |
 | Sprint | `Shift` |
-| Jump / Crouch | `Space` / `C` (`Ctrl`) |
+| Jump / Crouch / Slide | `Space` / `C` (`Ctrl`) |
 | Reload | `R` |
-| Interact / Buy / Repair | `E` |
+| Interact / Buy / Repair / Revive | `E` (hold to revive teammate) |
 | Knife / Melee | `F` or `V` |
-| Frag Grenade | `G` |
-| Use Health Kit | `H` |
+| Throw Grenade | `G` (single press; repeat-guarded) |
+| Use Health Pack | `H` (single press; repeat-guarded) |
 | Switch Weapon | `1`, `2`, `Q`, or Mouse Wheel |
-| Pause | `Esc` or `P` |
-
-*Touch twin-stick controls (`nipplejs`) are also built in for mobile/tablet viewports.*
+| Pause / Resume | `Esc` or `P` |
 
 <details>
-<summary><b>Cheat Codes (type in-game)</b></summary>
+<summary><b>Solo Cheat Codes (disabled during co-op multiplayer)</b></summary>
 
 | Code | Effect |
 | :--- | :--- |
 | `kamil` | Adds `+9,999,999` points |
 | `5008` | Toggles God Mode (invincible, full heal, unlimited stamina) |
-| `hound` | Skips immediately to **Round 5** (3× fog + Blind Stalkers) |
+| `hound` | Skips directly to **Round 5** (3x fog + Blind Stalkers) |
 
 </details>
 
 ---
 
-## Project Structure
+## Architecture & Tech Stack
 
-```text
-nacht-zero/
-├── index.html                    # Critical dark CSS, SVG horror filters, HUD & dialogs
-├── public/
-│   ├── audio/                    # 100 CC0 / CC BY 4.0 spatial OGG recordings (5.1 MB)
-│   └── models/                   # 13 zombie/stalker GLBs + 1 military operator GLB + 7 weapon GLBs
-├── src/
-│   ├── audio/                    # 5-bus HRTF spatial engine & 9 weapon audio profiles
-│   ├── game/                     # GameEngine, AssetLibrary, ArmTextures, WeaponModels,
-│   │                             # ZombieModels (vaulting), ParticleSystem, constants, storage
-│   ├── render/                   # ACES + postprocessing pipeline
-│   ├── styles/                   # Horror title screen, 35mm grain, HUD & responsive CSS
-│   ├── ui/                       # Decoupled HudController
-│   └── world/                    # MapData, MapBuilder (arc traps, doors, props),
-│                                 # TextureFactory, FlowFieldPathfinder
-└── tests/
-    └── core.test.ts              # 15 Vitest checks (AI, doors, traps, fog, audio, vaulting)
+```mermaid
+flowchart TD
+  Main["src/main.ts"] --> Engine["src/game/GameEngine.ts"]
+  Engine --> Assets["AssetLibrary.ts (GLB + Meshopt)"]
+  Engine --> Render["RenderPipeline.ts (N8AO + PS2 + PostFX)"]
+  Engine --> Audio["AudioEngine.ts (HRTF + Resonance + Drone)"]
+  Engine --> World["MapBuilder.ts + Pathfinder.ts"]
+  Engine --> Physics["PhysicsWorld.ts (Rapier WASM)"]
+  Engine --> Net["CoopManager.ts + MqttWsRelay.ts"]
+  Engine --> HUD["HudController.ts + TouchControls.ts"]
 ```
+
+| Category | Packages (`package.json`) |
+| :--- | :--- |
+| **3D & Post-FX** | `three` `0.172`, `postprocessing` `6.39`, `n8ao` `2.1`, `three.quarks` `0.16`, `three-mesh-bvh` `0.10` |
+| **Physics & AI** | `@dimforge/rapier3d-compat` `0.21`, `yuka` `0.7` |
+| **Audio** | Web Audio API + `resonance-audio` `1.0` |
+| **Compression & Input** | `meshoptimizer` `1.3`, `nipplejs` `1.0` |
+| **Networking** | Zero-dependency MQTT 3.1.1-over-WSS client (`src/net/MqttWsRelay.ts`) |
+| **Tooling & Tests** | `vite` `6.0`, `typescript` `5.7`, `vitest` `2.1` |
+
+---
+
+## Performance & Asset Footprint
+
+Measured directly from the local repository and `vite build` output:
+
+- **3D Models (`public/models/`):** `21` `.glb` files — **`17.04 MB`** total (`EXT_meshopt_compression` + quantized buffers; `player_operator.glb` simplified from `13.57 MB` to **`705 KB`** with 1024px WebP textures).
+- **Audio (`public/audio/`):** `102` `.ogg` files — **`5.16 MB`** total, decoded progressively after first user interaction.
+- **Production Bundle (`vite build`):**
+  - `index` app chunk: `483.72 kB` (`157.59 kB` gzip)
+  - `three-core`: `646.26 kB` (`165.93 kB` gzip)
+  - `postfx`: `282.48 kB` (`122.70 kB` gzip)
+  - `quarks`: `149.76 kB` (`34.49 kB` gzip)
+  - `resonance-audio` (lazy): `128.92 kB` (`38.99 kB` gzip)
+  - `yuka`: `42.50 kB` (`11.45 kB` gzip)
+  - `rapier` WASM: `4,336.69 kB` (`1,645.15 kB` gzip)
+- **Laptop Optimizations:** Default **PS2 mode** renders at reduced internal resolution (`540p`/`460p`/`380p`), template-level height-fog shader patching avoids per-spawn shader recompilation, staggered **1-GLB-per-frame GPU pre-warming** prevents Round 1–5 spawn hitches, `powerMode` throttles work in menus/paused/hidden tabs, and voice/particle pools cap active allocations.
 
 ---
 
@@ -136,33 +232,93 @@ nacht-zero/
 ```bash
 git clone https://github.com/kamilahmadhashmi/nacht-zero.git
 cd nacht-zero
-npm install
-npm run dev        # Start local dev server at http://127.0.0.1:5173/
-npm run typecheck  # Strict TypeScript check
-npm test           # Run 15 Vitest unit tests
-npm run build      # Production build to dist/
+npm ci
+npm run dev        # Local dev server (http://127.0.0.1:5173/)
+npm run typecheck  # Strict TypeScript check (tsc --noEmit)
+npm test           # Run 23 Vitest unit tests
+npm run build      # Typecheck + production bundle to dist/
+npm run preview    # Preview built dist/ at http://localhost:4173/
 ```
 
-Every push to `main` runs `typecheck → test → build` and auto-deploys to **GitHub Pages** via [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml).
+Every push to `main` runs `typecheck → test → build` and auto-deploys to **GitHub Pages** via [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml) and to **Vercel** (`https://nacht-zero.vercel.app/`).
 
 ---
 
+## Project Structure
 
-### Third-Party CC0 / CC BY 4.0 Assets & Open-Source Libraries
-- **Co-op Military Survivor Character Model (CC0 Public Domain):** `"Modern Infantry Soldier (Rigged)"` (`player_operator.glb`) by **Grab3D** ([grab3d.com](https://grab3d.com/dl/soldier-rigged/soldier-rigged.glb)), **CC0 1.0 Public Domain** — simplified (`22,314 tris`, `1` mesh / `1` draw call) & compressed via `@gltf-transform/cli` (`EXT_meshopt_compression` + WebP 1024px PBR textures, `13.57 MB → 705 KB`), paired with procedural two-handed tactical rifle/sidearm aiming overlay and mocap `walk`/`run` locomotion.
-- **Zombie Characters, Blind Stalker & Animations (CC BY 4.0):** `"Zombie Soldier"`, `"Zombie Walker"`, `"Zombie Runner"`, `"Zombie Crawler"`, `"Zombie Brute"`, `"Zombie Bloated"`, `"Zombie Rotten"`, `"Zombie Nurse"`, `"Zombie Woman"`, `"Zombie Worker"`, `"Zombie Prisoner"`, `"Zombie Office Worker"`, and `"Blind Stalker"` by **vinish.dev** ([zombies](https://vinish.dev/free-3d-models/zombies), [monsters](https://vinish.dev/free-3d-models/monsters)), CC BY 4.0 — decimated to ~13k–17k tris via `@gltf-transform/cli`.
-- **Weapon 3D Models (CC0 & CC BY 4.0, packaged via [zees-games/fc-weapons](https://github.com/zees-games/fc-weapons) & simplified via `@gltf-transform/cli`):**
-  - `pistol_2.glb` (Service Pistol) & `rifle_2.glb` (Bolt-Action Rifle) — **Mateusz Sadek** (Poly Haven, **CC0 1.0**).
-  - `rifle_1.glb` (High-Poly AK-47) — **Lamoot** (OpenGameArt, **CC0 1.0**).
-  - `smg_1.glb` (MP5-A2) — **Gintoki1234** (Sketchfab, **CC BY 4.0**).
-  - `shotgun_1.glb` (Remington 870 Police Magnum) — **8sianDude** (Sketchfab, **CC BY 4.0**).
-  - `shotgun_2.glb` (PKP Pecheneg LMG) — **chipmunkman** (Sketchfab, **CC BY 4.0**).
-  - `smg_buzzsaw.glb` (AA-12 Drum-Mag Automatic) — **Naudaff3D** (Sketchfab, **CC BY 4.0**).
+```text
+nacht-zero/
+├── .github/
+│   ├── screenshots/              # Verified gameplay captures & GIF
+│   └── workflows/deploy.yml      # GitHub Pages CI/CD pipeline
+├── public/
+│   ├── audio/                    # 102 CC0 / CC BY 4.0 spatial OGG files (5.16 MB)
+│   ├── models/                   # 13 zombie/stalker GLBs + operator GLB + 7 weapon GLBs
+│   └── textures/                 # PBR brick, concrete, steel, wood & mud maps
+├── src/
+│   ├── audio/                    # AudioEngine, WeaponAudioProfiles, ProceduralDrone
+│   ├── game/                     # GameEngine, AssetLibrary, ArmTextures, WeaponModels,
+│   │                             # ZombieModels, GrenadeModel, ParticleSystem, QuarksVfx,
+│   │                             # PhysicsWorld, constants, storage, types
+│   ├── net/                      # CoopManager, CoopProtocol, MqttWsRelay
+│   ├── render/                   # RenderPipeline, Ps2Effect, HeightFogShader, LightningSystem
+│   ├── styles/                   # main.css (title screen, 35mm grain, HUD, mobile)
+│   ├── types/                    # Ambient declarations (n8ao, resonance-audio, yuka)
+│   ├── ui/                       # HudController, TouchControls
+│   ├── world/                    # MapData, MapBuilder, Pathfinder, TextureFactory
+│   └── main.ts                   # Entrypoint
+├── tests/
+│   ├── coop.test.ts              # 8 Vitest checks (protocol, squad wipe, targeting)
+│   └── core.test.ts              # 15 Vitest checks (AI, doors, traps, fog, audio, hounds)
+├── AUDIO_IMPLEMENTATION_REPORT.md
+├── index.html
+├── package.json
+├── tsconfig.json
+└── vite.config.ts
+```
+
+---
+
+## Roadmap
+
+- Expand per-floor surface audio mapping (`metal` / `wood` footstep and shell-casing banks are already preloaded and ready in `AudioEngine.ts`).
+- Add per-stride zombie footsteps and dragging audio synced to skeletal animation cycles.
+- Add dedicated pump-shotgun and MG-42 live-fire recordings if CC0 equivalents become available (existing `remington_shot.ogg` remains excluded due to CC BY-NC 4.0).
+- Complete a human listening/mixing pass on headphones for automatic-fire blend tuning in `WeaponAudioProfiles.ts`.
+- Add a repository `LICENSE` file and `CONTRIBUTING.md` guidelines.
+
+---
+
+## Inspiration & Credits
+
+Inspired by **[nzp.gay](https://nzp.gay/)** (*Nazi Zombies: Portable*) — this project is an **independent original implementation** built from scratch in TypeScript and Three.js without copying proprietary source code or assets. Publicly documented survival mechanics (points economy, perks, Mystery Box, Pack-a-Punch, power-ups, barricades, and round progression) informed the design.
+
+*Verification note:* Automated live navigation to `https://nzp.gay/` encountered `net::ERR_CONNECTION_RESET` in the build environment.
+
+### Third-Party Assets & Libraries
+- **Military Operator Model (CC0 1.0):** `"Modern Infantry Soldier (Rigged)"` (`player_operator.glb`) by **Grab3D** ([grab3d.com](https://grab3d.com/dl/soldier-rigged/soldier-rigged.glb)), simplified & compressed via `@gltf-transform/cli`.
+- **Zombie Characters & Blind Stalker (CC BY 4.0):** 13 rigged models by **vinish.dev** ([zombies](https://vinish.dev/free-3d-models/zombies), [monsters](https://vinish.dev/free-3d-models/monsters)), decimated via `@gltf-transform/cli`.
+- **Weapon Models (CC0 1.0 / CC BY 4.0, via [zees-games/fc-weapons](https://github.com/zees-games/fc-weapons)):**
+  - `pistol_2.glb`, `rifle_2.glb` — **Mateusz Sadek** (Poly Haven, **CC0 1.0**).
+  - `rifle_1.glb` — **Lamoot** (OpenGameArt, **CC0 1.0**).
+  - `smg_1.glb` — **Gintoki1234** (Sketchfab, **CC BY 4.0**).
+  - `shotgun_1.glb` — **8sianDude** (Sketchfab, **CC BY 4.0**).
+  - `shotgun_2.glb` — **chipmunkman** (Sketchfab, **CC BY 4.0**).
+  - `smg_buzzsaw.glb` — **Naudaff3D** (Sketchfab, **CC BY 4.0**).
 - **Environment Textures (CC0 1.0):** [Poly Haven](https://polyhaven.com/) (`concrete_wall_008`, `brushed_concrete_03`, `brick_4`, `metal_grate_rusty`, `weathered_brown_planks`, `cobblestone_04`).
-- **Audio — Foley, Footsteps, Impacts, Zombies, Ambience & UI (CC BY 4.0 / CC0 1.0):** `"Oculus Audio Pack 01"` by **Oculus VR, LLC** via [facebookincubator/Meta-open-sound](https://github.com/facebookincubator/Meta-open-sound), **CC BY 4.0** (including `hound_death_2.ogg` from `CREAMnstr_CreatureCreepy_OS_03.ogg`), and `"Beast Snarling"` (`hound_death_1.ogg`) by **Christopherderp** ([Freesound #342204](https://freesound.org/s/342204/), **CC0 1.0**).
-- **Audio — Weapons & Explosions (CC0 1.0):** Curated CC0 recordings via [Deases/GunLib](https://github.com/Deases/GunLib) (Freesound CC0 authors: `elliotlp`, `qubodup`, `LeMudCrab`, `lumikon`, `serøutōnin--deprivəd`, `GFL7`, `IdkMrGarcia`, `MultiMax2121`, `Themiwa100`, `Jaszunio15`, `waxsocks`; `remington_shot.ogg` explicitly excluded due to CC BY-NC 4.0), [PanderMusubi/sound-effects-library-weapons](https://github.com/PanderMusubi/sound-effects-library-weapons) (`ppsh_P_22P.ogg`, CC0 1.0), and [Robj1925/free-sfx-library](https://github.com/Robj1925/free-sfx-library) (`lavender-cc0-sounds/25-CC0-bang-sfx` & `redeclipse-ambience/water_drops.ogg`, CC0 1.0).
+- **Audio (CC BY 4.0 / CC0 1.0):**
+  - `"Oculus Audio Pack 01"` by **Oculus VR, LLC** via [facebookincubator/Meta-open-sound](https://github.com/facebookincubator/Meta-open-sound) (**CC BY 4.0**, including `hound_death_2.ogg`).
+  - `"Beast Snarling"` (`hound_death_1.ogg`) by **Christopherderp** ([Freesound #342204](https://freesound.org/s/342204/), **CC0 1.0**).
+  - Curated CC0 weapon/foley recordings via [Deases/GunLib](https://github.com/Deases/GunLib) (Freesound CC0 authors: `elliotlp`, `qubodup`, `LeMudCrab`, `lumikon`, `serøutōnin--deprivəd`, `GFL7`, `IdkMrGarcia`, `MultiMax2121`, `Themiwa100`, `Jaszunio15`, `waxsocks`; `remington_shot.ogg` excluded due to CC BY-NC 4.0), [PanderMusubi/sound-effects-library-weapons](https://github.com/PanderMusubi/sound-effects-library-weapons) (**CC0 1.0**), and [Robj1925/free-sfx-library](https://github.com/Robj1925/free-sfx-library) (**CC0 1.0**).
 - **Fonts (SIL OFL 1.1 / Apache 2.0):** `Rubik Dirt`, `Staatliches`, `Special Elite`, `Oswald`, `Barlow Condensed`, `JetBrains Mono` via Google Fonts.
-- **Title Screen Design References:** Studied layout/atmosphere techniques from [rishipr/der-koloss-ce](https://github.com/rishipr/der-koloss-ce), [SBUplakankus/world-at-war-ui-toolkit](https://github.com/SBUplakankus/world-at-war-ui-toolkit), and [nzp-team/nzportable](https://github.com/nzp-team/nzportable).
-- **Runtime Libraries:** `three` (MIT), `postprocessing` (Zlib), `n8ao` (CC0), `three-good-godrays` (MIT), `three.quarks` (MIT), `@dimforge/rapier3d-compat` (Apache-2.0), `resonance-audio` (Apache-2.0), `meshoptimizer` (MIT), `three-mesh-bvh` (MIT), `yuka` (MIT), `nipplejs` (MIT), plus a zero-dependency MQTT 3.1.1-over-WSS relay client (`src/net/MqttWsRelay.ts`).
+- **Libraries:** `three` (MIT), `postprocessing` (Zlib), `n8ao` (CC0), `three.quarks` (MIT), `@dimforge/rapier3d-compat` (Apache-2.0), `resonance-audio` (Apache-2.0), `meshoptimizer` (MIT), `three-mesh-bvh` (MIT), `yuka` (MIT), `nipplejs` (MIT).
 
-*Verification note on live reference access:* During development, automated live browser navigation to `https://nzp.gay/` encountered a network `net::ERR_CONNECTION_RESET` in this environment. Public documentation of Nazi Zombies: Portable's survival mechanics (points economy, perks, Mystery Box, Pack-a-Punch, power-ups, barricades, and waypointing) informed the independent design.
+---
+
+## License & Repository Notes
+
+- **Project License:** No top-level `LICENSE` file is currently committed (`package.json` is `"private": true`). Third-party models, textures, and audio remain under their respective CC0 1.0 / CC BY 4.0 licenses listed above.
+- **Suggested GitHub Repo Metadata:**
+  - *Description:* `Browser-based 3D zombie survival horror FPS built with Three.js, TypeScript, Rapier WASM, HRTF spatial audio, PS2 mode, and zero-setup WSS co-op.`
+  - *Topics:* `threejs` `typescript` `fps` `zombie-survival` `survival-horror` `webgl` `vite` `rapier` `web-audio` `multiplayer` `ps2-aesthetic`
+- **Recommended Files to Add:** `LICENSE` (e.g., MIT for original code), `CONTRIBUTING.md`, and removing unused `.github/screenshots/buzzsaw.png` once superseded if you want a smaller media folder.
