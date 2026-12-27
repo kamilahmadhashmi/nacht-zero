@@ -1464,6 +1464,57 @@ input[type='range']:focus-visible {
   text-align: center;
 }
 
+/* Serverless PeerJS Co-op dialog */
+.coop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0.5rem 0 0.75rem;
+}
+
+.coop-status {
+  margin: 0;
+  font-family: var(--font-typewriter);
+  font-size: 0.85rem;
+  color: rgba(220, 212, 196, 0.82);
+}
+
+.coop-code-row {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.6rem 0.85rem;
+  background: rgba(10, 9, 9, 0.8);
+  border: 1px solid rgba(218, 208, 190, 0.18);
+}
+
+.coop-code {
+  font-family: var(--font-mono);
+  font-size: 1.45rem;
+  letter-spacing: 0.24em;
+  color: #f59e0b;
+  margin-right: auto;
+}
+
+.coop-actions,
+.coop-join-row {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.coop-join-row input {
+  flex: 1;
+  background: rgba(10, 10, 12, 0.9);
+  border: 1px solid rgba(218, 208, 190, 0.26);
+  color: #f4efe4;
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  padding: 0.62rem 0.75rem;
+}
+
 @media (max-width: 640px) {
   .menu-overlay {
     align-items: flex-end;

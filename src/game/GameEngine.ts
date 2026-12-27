@@ -27,7 +27,10 @@ import {
   PLAYER_RADIUS,
   WEAPONS,
 } from './constants';
+import { CoopManager, type CoopMessage, type CoopRole } from '../net/CoopManager';
+import type RAPIER_TYPES from '@dimforge/rapier3d-compat';
 import { ParticleSystem } from './ParticleSystem';
+import { PhysicsWorld } from './PhysicsWorld';
 import { recordLeaderboardEntry } from './storage';
 import type {
   AABB,
@@ -80,6 +83,9 @@ interface ZombieEntity {
   vaultRoll: number;
   vaultScaleY: number;
   vaultUndo: { bone: THREE.Object3D; dx: number }[];
+  flankBias: number;
+  knockVX: number;
+  knockVZ: number;
 }
 
 interface PowerUpEntity {
@@ -94,6 +100,7 @@ interface PowerUpEntity {
 
 interface GrenadeEntity {
   mesh: THREE.Mesh;
+  body: RAPIER_TYPES.RigidBody | null;
   x: number;
   y: number;
   z: number;
@@ -101,6 +108,7 @@ interface GrenadeEntity {
   vy: number;
   vz: number;
   fuse: number;
+  lastBounceSound: number;
 }
 
 const POWERUP_COLORS: Record<PowerUpType, number> = {
@@ -140,6 +148,11 @@ export class GameEngine {
   private groundFogMat: THREE.MeshBasicMaterial | null = null;
   private groundFogTex: THREE.CanvasTexture | null = null;
   private particles!: ParticleSystem;
+  private physics!: PhysicsWorld;
+  private coop!: CoopManager;
+  private remoteAvatars = new Map<string, { group: THREE.Group; targetX: number; targetY: number; targetZ: number; targetYaw: number }>();
+  private coopPoseAccum = 0;
+  private onCoopStatus?: (status: string, code: string | null, isActive: boolean) => void;
   private yukaSepBehavior = new SeparationBehavior();
   private readonly yukaForce = new YukaVector3();
   private readonly yukaVehicles: Vehicle[] = [];
@@ -319,6 +332,21 @@ export class GameEngine {
     container.appendChild(this.renderer.domElement);
 
     this.pipeline = new RenderPipeline(this.renderer, this.scene, this.camera, settings.graphics);
+    this.physics = new PhysicsWorld(this.scene);
+    void this.physics.init();
+    this.coop = new CoopManager({
+      onStatus: (status, code, _count, role) => {
+        this.onCoopStatus?.(status, code, role !== 'solo');
+      },
+      onMessage: (msg, fromId) => this.handleCoopMessage(msg, fromId),
+      onPeerLeave: (id) => {
+        const av = this.remoteAvatars.get(id);
+        if (av) {
+          this.scene.remove(av.group);
+          this.remoteAvatars.delete(id);
+        }
+      },
+    });
     this.touchControls = new TouchControls(container, {
       onMove: (x, y) => {
         this.touchMoveX = x;
@@ -365,6 +393,127 @@ export class GameEngine {
 
     this.lastTime = performance.now();
     this.loop(this.lastTime);
+  }
+
+  public setCoopStatusListener(fn: (status: string, code: string | null, isActive: boolean) => void): void {
+    this.onCoopStatus = fn;
+  }
+
+  public hostCoop(): void {
+    this.coop.host();
+  }
+
+  public joinCoop(code: string): void {
+    this.coop.join(code);
+  }
+
+  public leaveCoop(): void {
+    this.coop.disconnect();
+  }
+
+  public getCoopRole(): CoopRole {
+    return this.coop.role;
+  }
+
+  private getOrCreateRemoteAvatar(id: string): { group: THREE.Group; targetX: number; targetY: number; targetZ: number; targetYaw: number } {
+    let entry = this.remoteAvatars.get(id);
+    if (entry) return entry;
+    const g = new THREE.Group();
+    const torso = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.28, 0.72, 6, 10),
+      new THREE.MeshStandardMaterial({ color: 0x45523b, roughness: 0.85, metalness: 0.08 })
+    );
+    torso.position.y = 0.82;
+    g.add(torso);
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.2, 10, 10),
+      new THREE.MeshStandardMaterial({ color: 0xc29376, roughness: 0.8 })
+    );
+    head.position.y = 1.54;
+    g.add(head);
+    const helm = new THREE.Mesh(
+      new THREE.SphereGeometry(0.23, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      new THREE.MeshStandardMaterial({ color: 0x262d22, roughness: 0.65, metalness: 0.35 })
+    );
+    helm.position.y = 1.56;
+    g.add(helm);
+    const gun = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.1, 0.65),
+      new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.35, metalness: 0.8 })
+    );
+    gun.position.set(0.24, 1.15, -0.34);
+    g.add(gun);
+    // Subtle friendly emerald diamond marker above helmet so teammates are never mistaken for zombies
+    const tag = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.11, 0),
+      new THREE.MeshBasicMaterial({ color: 0x4ade80 })
+    );
+    tag.position.y = 2.02;
+    g.add(tag);
+    this.scene.add(g);
+    entry = { group: g, targetX: 0, targetY: 0, targetZ: 0, targetYaw: 0 };
+    this.remoteAvatars.set(id, entry);
+    return entry;
+  }
+
+  private handleCoopMessage(msg: CoopMessage, fromId: string): void {
+    if (msg.type === 'pose') {
+      const av = this.getOrCreateRemoteAvatar(msg.id || fromId);
+      av.targetX = msg.x;
+      av.targetY = msg.y;
+      av.targetZ = msg.z;
+      av.targetYaw = msg.yaw;
+      av.group.visible = msg.alive;
+    } else if (msg.type === 'shot') {
+      this.particles?.addTracer(
+        new THREE.Vector3(msg.fx, msg.fy, msg.fz),
+        new THREE.Vector3(msg.tx, msg.ty, msg.tz),
+        msg.color,
+        0.09
+      );
+    } else if (msg.type === 'door') {
+      const d = this.builtMap?.doors.find((dd) => dd.spec.id === msg.doorId);
+      if (d && !d.opened) {
+        d.opened = true;
+        this.audio.playDoorOpen(d.spec.kind, { x: d.spec.x, y: 1.5, z: d.spec.z });
+        this.refreshDoorPathfinding();
+        this.pushPopup(`${d.spec.label} UNLOCKED`, 'powerup', '#f59e0b');
+      }
+    } else if (msg.type === 'power' && !this.powerOn) {
+      this.powerOn = true;
+      this.builtMap.powerSwitch.statusMat.color.setHex(0x22c55e);
+      this.builtMap.powerSwitch.light.color.setHex(0x22c55e);
+      this.audio.playPowerOn();
+      this.pushPopup('POWER RESTORED', 'powerup', '#22c55e');
+    } else if (msg.type === 'round' && this.coop.role === 'client' && msg.round !== this.round) {
+      this.startRound(msg.round);
+    }
+  }
+
+  private updateCoop(dt: number): void {
+    if (this.coop.role === 'solo') return;
+    this.coopPoseAccum += dt;
+    if (this.coopPoseAccum >= 0.066) {
+      this.coopPoseAccum = 0;
+      this.coop.broadcast({
+        type: 'pose',
+        id: this.coop.localId,
+        x: this.px,
+        y: this.py,
+        z: this.pz,
+        yaw: this.yaw,
+        hp: this.health,
+        weaponId: this.activeWeapon?.defId ?? 'ironhand',
+        alive: this.phase === 'playing',
+      });
+    }
+    const lerpK = Math.min(1, dt * 14);
+    for (const av of this.remoteAvatars.values()) {
+      av.group.position.x = THREE.MathUtils.lerp(av.group.position.x, av.targetX, lerpK);
+      av.group.position.y = THREE.MathUtils.lerp(av.group.position.y, av.targetY, lerpK);
+      av.group.position.z = THREE.MathUtils.lerp(av.group.position.z, av.targetZ, lerpK);
+      av.group.rotation.y = av.targetYaw;
+    }
   }
 
   private exposeTelemetry(): void {
@@ -435,6 +584,7 @@ export class GameEngine {
       moon.shadow.camera.bottom = -28;
     }
     this.scene.add(moon);
+    this.pipeline.setMoonLight(moon);
 
     this.builtMap = buildMap(this.blueprint, this.texFactory, this.settings.graphics !== 'low');
     this.scene.add(this.builtMap.root);
@@ -455,6 +605,7 @@ export class GameEngine {
     );
     this.pathfinder.bakeStaticObstacles(this.builtMap.staticColliders, 0.34);
     this.refreshDoorPathfinding();
+    this.syncPhysicsColliders();
     this.px = this.blueprint.spawn.x;
     this.pz = this.blueprint.spawn.z;
     this.yaw = this.blueprint.spawn.yaw;
@@ -468,6 +619,16 @@ export class GameEngine {
     }
     this.pathfinder.setDynamicObstacles(closedDoors, 0.2);
     this.pathfinder.updateGoal(this.px, this.pz, true);
+    this.syncPhysicsColliders();
+  }
+
+  private syncPhysicsColliders(): void {
+    if (!this.physics || !this.builtMap) return;
+    const boxes: AABB[] = [...this.builtMap.staticColliders];
+    for (const d of this.builtMap.doors) {
+      if (!d.opened) boxes.push(d.collider);
+    }
+    this.physics.rebuildStaticColliders(boxes);
   }
 
   public startNewGame(mapId?: MapId): void {
@@ -705,8 +866,12 @@ export class GameEngine {
     for (const p of this.powerUps) this.scene.remove(p.mesh);
     this.powerUps = [];
 
-    for (const g of this.thrownGrenades) this.scene.remove(g.mesh);
+    for (const g of this.thrownGrenades) {
+      this.scene.remove(g.mesh);
+      this.physics?.removeBody(g.body);
+    }
     this.thrownGrenades = [];
+    this.physics?.clearDynamic();
 
     this.clearBoxDisplay();
   }
@@ -794,6 +959,8 @@ export class GameEngine {
       this.updateZombies(dt);
       this.updatePowerUps(dt);
       this.updateGrenades(dt);
+      this.physics.step(dt);
+      this.updateCoop(dt);
       this.particles.update(dt);
       this.updateTimersAndFeedback(dt);
     }
@@ -1433,15 +1600,22 @@ export class GameEngine {
     mesh.position.copy(start);
     this.scene.add(mesh);
 
+    const vx = fwd.x * 13.5;
+    const vy = fwd.y * 10 + 4.2;
+    const vz = fwd.z * 13.5;
+    const body = this.physics.createGrenadeBody(start, vx, vy, vz);
+
     this.thrownGrenades.push({
       mesh,
+      body,
       x: start.x,
       y: start.y,
       z: start.z,
-      vx: fwd.x * 13.5,
-      vy: fwd.y * 10 + 4.2,
-      vz: fwd.z * 13.5,
+      vx,
+      vy,
+      vz,
       fuse: 2.1,
+      lastBounceSound: 0,
     });
     this.audio.playGrenadeThrow();
   }
@@ -1450,35 +1624,66 @@ export class GameEngine {
     for (let i = this.thrownGrenades.length - 1; i >= 0; i--) {
       const g = this.thrownGrenades[i];
       g.fuse -= dt;
-      g.vy -= 18 * dt;
-      const nx = g.x + g.vx * dt;
-      if (this.collidesAt(nx, g.z, 0.14)) {
-        g.vx *= -0.45;
-        this.audio.playGrenadeBounce({ x: g.x, y: g.y, z: g.z }, Math.min(1, Math.abs(g.vx) / 8));
-      } else g.x = nx;
-      const nz = g.z + g.vz * dt;
-      if (this.collidesAt(g.x, nz, 0.14)) {
-        g.vz *= -0.45;
-        this.audio.playGrenadeBounce({ x: g.x, y: g.y, z: g.z }, Math.min(1, Math.abs(g.vz) / 8));
-      } else g.z = nz;
-      g.y += g.vy * dt;
-      if (g.y < 0.12) {
-        if (Math.abs(g.vy) > 1.4) {
-          this.audio.playGrenadeBounce({ x: g.x, y: 0.12, z: g.z }, Math.min(1, Math.abs(g.vy) / 8));
+      g.lastBounceSound = Math.max(0, g.lastBounceSound - dt);
+
+      if (g.body) {
+        const t = g.body.translation();
+        const r = g.body.rotation();
+        const lv = g.body.linvel();
+        const speedDelta = Math.hypot(lv.x - g.vx, lv.y - g.vy, lv.z - g.vz);
+        if (speedDelta > 3.2 && g.lastBounceSound <= 0) {
+          g.lastBounceSound = 0.14;
+          this.audio.playGrenadeBounce({ x: t.x, y: t.y, z: t.z }, Math.min(1, speedDelta / 10));
         }
-        g.y = 0.12;
-        g.vy *= -0.4;
-        g.vx *= 0.65;
-        g.vz *= 0.65;
+        g.x = t.x;
+        g.y = t.y;
+        g.z = t.z;
+        g.vx = lv.x;
+        g.vy = lv.y;
+        g.vz = lv.z;
+        g.mesh.position.set(t.x, t.y, t.z);
+        g.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+      } else {
+        g.vy -= 18 * dt;
+        const nx = g.x + g.vx * dt;
+        if (this.collidesAt(nx, g.z, 0.14)) {
+          g.vx *= -0.45;
+          this.audio.playGrenadeBounce({ x: g.x, y: g.y, z: g.z }, Math.min(1, Math.abs(g.vx) / 8));
+        } else g.x = nx;
+        const nz = g.z + g.vz * dt;
+        if (this.collidesAt(g.x, nz, 0.14)) {
+          g.vz *= -0.45;
+          this.audio.playGrenadeBounce({ x: g.x, y: g.y, z: g.z }, Math.min(1, Math.abs(g.vz) / 8));
+        } else g.z = nz;
+        g.y += g.vy * dt;
+        if (g.y < 0.12) {
+          if (Math.abs(g.vy) > 1.4) {
+            this.audio.playGrenadeBounce({ x: g.x, y: 0.12, z: g.z }, Math.min(1, Math.abs(g.vy) / 8));
+          }
+          g.y = 0.12;
+          g.vy *= -0.4;
+          g.vx *= 0.65;
+          g.vz *= 0.65;
+        }
+        g.mesh.position.set(g.x, g.y, g.z);
       }
-      g.mesh.position.set(g.x, g.y, g.z);
 
       if (g.fuse <= 0) {
         const pos = new THREE.Vector3(g.x, g.y + 0.15, g.z);
         this.particles.burstExplosion(pos, 0xff6b21, 5.2);
+        this.particles.burstQuarksExplosion(pos, 1.15);
+        this.physics.spawnGoreChunks(pos, 5);
+        // Project a scorched blast mark onto the nearest floor mesh underneath
+        const floorRc = new THREE.Raycaster(pos.clone().add(new THREE.Vector3(0, 0.4, 0)), new THREE.Vector3(0, -1, 0), 0, 2.0);
+        const fHits = floorRc.intersectObjects(this.builtMap.bulletMeshes, false);
+        if (fHits.length > 0 && fHits[0].object instanceof THREE.Mesh && fHits[0].face) {
+          const n = fHits[0].face.normal.clone().transformDirection(fHits[0].object.matrixWorld);
+          this.particles.addProjectedDecal(fHits[0].object, fHits[0].point, n, 'scorch', 2.2);
+        }
         this.audio.playExplosion(pos.distanceTo(this.camera.position), { x: pos.x, y: pos.y, z: pos.z });
         this.screenShake = Math.max(this.screenShake, 0.22);
         this.applySplashDamage(pos, 5.5, 420 + this.round * 45, false);
+        this.physics.removeBody(g.body);
         this.scene.remove(g.mesh);
         this.thrownGrenades.splice(i, 1);
       }
@@ -1520,10 +1725,22 @@ export class GameEngine {
       this.kills++;
       if (headshot) this.headshots++;
       this.particles.addBloodPool(z.x, z.z);
-      this.particles.burstGoreGibs(
-        new THREE.Vector3(z.x, z.y + (headshot ? z.rig.headCenterY : z.rig.bodyMaxY * 0.55), z.z),
-        headshot || isKnife || z.archetype === 'brute'
-      );
+      const killPos = new THREE.Vector3(z.x, z.y + (headshot ? z.rig.headCenterY : z.rig.bodyMaxY * 0.55), z.z);
+      const impDir = new THREE.Vector3(z.x - this.px, 0, z.z - this.pz).normalize();
+      this.particles.burstGoreGibs(killPos, headshot || isKnife || z.archetype === 'brute');
+      this.physics.spawnGoreChunks(killPos, headshot || z.archetype === 'brute' ? 7 : 4, impDir);
+      // Conformed DecalGeometry blood splatter on nearby wall behind zombie on lethal hit
+      if (headshot || isKnife) {
+        const bRc = new THREE.Raycaster(killPos, impDir, 0, 3.0);
+        const bHits = bRc.intersectObjects(this.builtMap.bulletMeshes, false);
+        if (bHits.length > 0 && bHits[0].object instanceof THREE.Mesh && bHits[0].face) {
+          const n = bHits[0].face.normal.clone().transformDirection(bHits[0].object.matrixWorld);
+          this.particles.addProjectedDecal(bHits[0].object, bHits[0].point, n, 'blood', headshot ? 1.1 : 0.75);
+        }
+      }
+      // Reactive knockback impulse away from player
+      z.knockVX = impDir.x * (headshot ? 4.8 : 2.6);
+      z.knockVZ = impDir.z * (headshot ? 4.8 : 2.6);
       const pts = isKnife ? 130 : headshot ? 100 : z.archetype === 'brute' ? 200 : 50;
       this.addPoints(pts, true);
 
@@ -1756,6 +1973,9 @@ export class GameEngine {
       vaultRoll: 0,
       vaultScaleY: 1,
       vaultUndo: [],
+      flankBias: ((this.nextZombieId % 5) - 2) * 0.24,
+      knockVX: 0,
+      knockVZ: 0,
     });
   }
 
@@ -1861,7 +2081,9 @@ export class GameEngine {
             w.boardCount--;
             const board = w.boards[w.boardCount];
             if (board) board.visible = false;
-            this.particles.burstWoodSplinters(new THREE.Vector3(w.spec.x, 1.5, w.spec.z), 7);
+            const bPos = new THREE.Vector3(w.spec.x, 1.5, w.spec.z);
+            this.particles.burstWoodSplinters(bPos, 7);
+            this.physics.spawnFlyingPlank(bPos, w.spec.dirX, w.spec.dirZ);
             this.audio.playBoardEvent(false, { x: w.spec.x, y: 1.5, z: w.spec.z });
           }
         } else {
@@ -1919,8 +2141,13 @@ export class GameEngine {
         } else {
           const flow = this.pathfinder.getDirection(z.x, z.z);
           if (flow.reachable) {
-            targetDirX = flow.dx;
-            targetDirZ = flow.dz;
+            // Subtle multi-lane flanking offset so hordes split around pillars & boxcars
+            const flankWeight = distToPlayer > 3.6 ? z.flankBias * 0.55 : 0;
+            const fx = flow.dx - flow.dz * flankWeight;
+            const fz = flow.dz + flow.dx * flankWeight;
+            const fLen = Math.hypot(fx, fz) || 1;
+            targetDirX = fx / fLen;
+            targetDirZ = fz / fLen;
           } else {
             targetDirX = (this.px - z.x) / Math.max(0.01, distToPlayer);
             targetDirZ = (this.pz - z.z) / Math.max(0.01, distToPlayer);
@@ -1966,13 +2193,17 @@ export class GameEngine {
       if (veh.neighbors.length > 0) {
         this.yukaForce.set(0, 0, 0);
         this.yukaSepBehavior.calculate(veh, this.yukaForce);
-        sepX = this.yukaForce.x * 1.4;
-        sepZ = this.yukaForce.z * 1.4;
+        sepX = this.yukaForce.x * 1.9;
+        sepZ = this.yukaForce.z * 1.9;
       }
 
+      // Decay knockback impulse smoothly
+      z.knockVX *= Math.max(0, 1 - dt * 8);
+      z.knockVZ *= Math.max(0, 1 - dt * 8);
+
       if (targetDirX !== 0 || targetDirZ !== 0) {
-        const mx = targetDirX * z.speed + sepX;
-        const mz = targetDirZ * z.speed + sepZ;
+        const mx = targetDirX * z.speed + sepX + z.knockVX;
+        const mz = targetDirZ * z.speed + sepZ + z.knockVZ;
         const mLen = Math.hypot(mx, mz);
         const step = Math.min(z.speed, mLen) * dt;
         const nx = z.x + (mx / Math.max(0.001, mLen)) * step;
@@ -2247,6 +2478,7 @@ export class GameEngine {
           if (this.points < door.spec.cost) return this.audio.playErrorBuzz();
           this.points -= door.spec.cost;
           door.opened = true;
+          this.coop.broadcast({ type: 'door', doorId: door.spec.id });
           this.audio.playDoorOpen(door.spec.kind, { x: door.spec.x, y: 1.5, z: door.spec.z });
           this.refreshDoorPathfinding();
           this.pushPopup(`${door.spec.label} UNLOCKED`, 'powerup', '#f59e0b');
@@ -2348,6 +2580,7 @@ export class GameEngine {
         { id: 'power', label: 'ACTIVATE MAIN POWER', sublabel: 'ENABLES PERKS, FORGE & TRAPS', canAfford: true, key: 'E' },
         () => {
           this.powerOn = true;
+          this.coop.broadcast({ type: 'power' });
           this.builtMap.powerSwitch.statusMat.color.setHex(0x22c55e);
           this.builtMap.powerSwitch.light.color.setHex(0x22c55e);
           this.audio.playPowerOn();
@@ -2870,6 +3103,8 @@ export class GameEngine {
     window.removeEventListener('contextmenu', this.onContextMenu);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     this.clearDynamicEntities();
+    this.coop?.disconnect();
+    this.physics?.dispose();
     this.particles?.dispose();
     this.pipeline?.dispose();
     this.touchControls?.dispose();

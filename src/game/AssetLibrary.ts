@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MeshoptDecoder } from 'meshoptimizer';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { MapId, WeaponId, ZombieArchetype } from './types';
@@ -32,6 +33,7 @@ export class AssetLibrary {
 
   public preload(onProgress?: (pct: number, label: string) => void): Promise<void> {
     if (this.loadPromise) return this.loadPromise;
+    this.loader.setMeshoptDecoder(MeshoptDecoder);
 
     const entries: { key: string; url: string; kind: 'zombie' | 'weapon'; targetSize: number }[] = [
       { key: 'soldier', url: './models/zombie_soldier.glb', kind: 'zombie', targetSize: 1.88 },
@@ -48,12 +50,12 @@ export class AssetLibrary {
       { key: 'office', url: './models/zombie_office.glb', kind: 'zombie', targetSize: 1.85 },
       { key: 'hound', url: './models/zombie_hound.glb', kind: 'zombie', targetSize: 1.56 },
       { key: 'pistol', url: './models/pistol_2.glb', kind: 'weapon', targetSize: 0.28 },
-      { key: 'shotgun_a', url: './models/shotgun_1.glb', kind: 'weapon', targetSize: 0.78 },
-      { key: 'shotgun_b', url: './models/shotgun_2.glb', kind: 'weapon', targetSize: 0.74 },
-      { key: 'smg', url: './models/smg_1.glb', kind: 'weapon', targetSize: 0.56 },
+      { key: 'shotgun_a', url: './models/shotgun_1.glb', kind: 'weapon', targetSize: 0.84 },
+      { key: 'shotgun_b', url: './models/shotgun_2.glb', kind: 'weapon', targetSize: 0.94 },
+      { key: 'smg', url: './models/smg_1.glb', kind: 'weapon', targetSize: 0.62 },
       { key: 'smg_buzzsaw', url: './models/smg_buzzsaw.glb', kind: 'weapon', targetSize: 0.74 },
       { key: 'rifle_a', url: './models/rifle_1.glb', kind: 'weapon', targetSize: 0.84 },
-      { key: 'rifle_b', url: './models/rifle_2.glb', kind: 'weapon', targetSize: 0.82 },
+      { key: 'rifle_b', url: './models/rifle_2.glb', kind: 'weapon', targetSize: 0.96 },
     ];
 
     let done = 0;
@@ -124,12 +126,6 @@ export class AssetLibrary {
     const wrapper = new THREE.Group();
     const model = gltf.scene;
     model.updateMatrixWorld(true);
-
-    // Fix rifle_2.glb which is authored lying flat on its side (thin axis along Y instead of X).
-    if (key === 'rifle_b') {
-      model.rotation.z = -Math.PI / 2;
-      model.updateMatrixWorld(true);
-    }
 
     const rawBox = new THREE.Box3().setFromObject(model);
     const rawSize = new THREE.Vector3();
@@ -306,12 +302,12 @@ export class AssetLibrary {
 
     // Exact bore-axis muzzle heights measured from each normalized weapon profile
     const muzzleYRatio: Record<string, number> = {
-      pistol: 0.37,
-      rifle_a: 0.31,
-      rifle_b: 0.38,
-      shotgun_a: 0.38,
-      shotgun_b: 0.41,
-      smg: 0.33,
+      pistol: 0.317,
+      rifle_a: 0.221,
+      rifle_b: 0.211,
+      shotgun_a: 0.20,
+      shotgun_b: 0.213,
+      smg: 0.254,
       smg_buzzsaw: 0.155,
     };
 

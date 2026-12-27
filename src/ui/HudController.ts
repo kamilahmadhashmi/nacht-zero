@@ -9,6 +9,9 @@ export interface HudCallbacks {
   onReturnToMenu: () => void;
   onMapSelect: (mapId: MapId) => void;
   onSettingsChange: (next: GameSettings) => void;
+  onCoopHost?: () => void;
+  onCoopJoin?: (code: string) => void;
+  onCoopLeave?: () => void;
 }
 
 /**
@@ -67,6 +70,7 @@ export class HudController {
     goScore: document.getElementById('go-score')!,
     settingsDialog: document.getElementById('settings-dialog') as HTMLDialogElement,
     recordsDialog: document.getElementById('records-dialog') as HTMLDialogElement,
+    coopDialog: document.getElementById('coop-dialog') as HTMLDialogElement,
     recordsBody: document.getElementById('records-body')!,
   };
 
@@ -116,6 +120,17 @@ export class HudController {
     document.getElementById('btn-open-records')!.addEventListener('click', () => {
       this.renderLeaderboard();
       this.el.recordsDialog.showModal();
+    });
+    document.getElementById('btn-open-coop')?.addEventListener('click', () => this.el.coopDialog.showModal());
+    document.getElementById('btn-coop-host')?.addEventListener('click', () => this.cb.onCoopHost?.());
+    document.getElementById('btn-coop-leave')?.addEventListener('click', () => this.cb.onCoopLeave?.());
+    document.getElementById('btn-coop-join')?.addEventListener('click', () => {
+      const inp = document.getElementById('coop-join-input') as HTMLInputElement | null;
+      if (inp) this.cb.onCoopJoin?.(inp.value);
+    });
+    document.getElementById('btn-coop-copy')?.addEventListener('click', () => {
+      const code = document.getElementById('coop-code')?.textContent?.trim();
+      if (code && code !== '-----') void navigator.clipboard?.writeText(code);
     });
 
     // Map selector buttons
@@ -217,6 +232,17 @@ export class HudController {
     (document.getElementById('set-invert') as HTMLInputElement).checked = this.settings.invertY;
     (document.getElementById('set-crosshair') as HTMLInputElement).checked = this.settings.showCrosshair;
     (document.getElementById('set-reduced') as HTMLInputElement).checked = this.settings.reducedMotion;
+  }
+
+  public setCoopStatus(status: string, code: string | null, isActive: boolean): void {
+    const s = document.getElementById('coop-status');
+    const c = document.getElementById('coop-code');
+    const copy = document.getElementById('btn-coop-copy');
+    const leave = document.getElementById('btn-coop-leave');
+    if (s) s.textContent = status;
+    if (c) c.textContent = code ?? '-----';
+    if (copy) copy.hidden = !code;
+    if (leave) leave.hidden = !isActive;
   }
 
   private renderLeaderboard(): void {

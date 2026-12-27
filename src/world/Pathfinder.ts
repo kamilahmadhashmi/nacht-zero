@@ -193,6 +193,44 @@ export class FlowFieldPathfinder {
       }
     }
 
+    const curDist = this.dist[r * cols + c];
+    if (curDist !== -1 && curDist < 999999) {
+      let gx = 0;
+      let gz = 0;
+      for (const [dc, dr] of dirs) {
+        const nc = c + dc;
+        const nr = r + dr;
+        if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+        if (dc !== 0 && dr !== 0 && (this.isBlocked(c + dc, r) || this.isBlocked(c, r + dr))) continue;
+        const nd = this.dist[nr * cols + nc];
+        if (nd === -1) continue;
+        const diff = curDist - nd;
+        if (diff > 0) {
+          const w = dc !== 0 && dr !== 0 ? diff * 0.7071 : diff;
+          gx += dc * w;
+          gz += dr * w;
+        }
+      }
+      const gLen = Math.hypot(gx, gz);
+      if (gLen > 0.001) {
+        const ndx = gx / gLen;
+        const ndz = gz / gLen;
+        // Guard against symmetric tie-cancellation pointing straight into a wall behind/ahead
+        const probeBlocked = this.isWorldBlocked(x + ndx * this.cellSize * 0.65, z + ndz * this.cellSize * 0.65);
+        // Guard against symmetric ridge ties (north/south equal distance cancelling gz to 0)
+        const tiesAxis = (Math.abs(ndz) < 0.08 && bestR !== r) || (Math.abs(ndx) < 0.08 && bestC !== c);
+        if (!probeBlocked && !tiesAxis && Math.abs(ndz) + Math.abs(ndx) > 0.5) {
+          const btx = this.minX + (bestC + 0.5) * this.cellSize - x;
+          const btz = this.minZ + (bestR + 0.5) * this.cellSize - z;
+          const bLen = Math.hypot(btx, btz) || 1;
+          const dot = (ndx * btx + ndz * btz) / bLen;
+          if (dot > 0.86) {
+            return { dx: ndx, dz: ndz, reachable: true };
+          }
+        }
+      }
+    }
+
     if (bestD === 999999) return { dx: 0, dz: 0, reachable: false };
     const tx = this.minX + (bestC + 0.5) * this.cellSize;
     const tz = this.minZ + (bestR + 0.5) * this.cellSize;

@@ -6,7 +6,7 @@
 
 **Hold the line. They do not stop.**
 
-A gritty, browser-based 3D first-person zombie survival game built independently in **TypeScript**, **Three.js**, **Vite**, and **Web Audio API** — featuring **13 animated horror models**, **9 wall-buyable weapons with unique real recordings**, **Pack-a-Punch upgrades**, **battle-scarred tactical arms**, **door-frame electric arc traps**, **thick atmospheric fog**, and **every-5th-round nightmare swarms**.
+A gritty, browser-based 3D first-person zombie survival game built independently in **TypeScript**, **Three.js**, **Vite**, and **Web Audio API** — featuring **13 animated horror models**, **all 7 ballistic guns upgraded to realistic PBR models (incl. PKP Pecheneg LMG & drum-mag auto)**, **`N8AO` contact shadows**, **`three-good-godrays` volumetric moonlight**, **`three.quarks` GPU particles + `DecalGeometry` splatters**, **`Rapier` WASM rigid-body physics**, **serverless `PeerJS` 2–4 player WebRTC co-op**, **`meshoptimizer` GLB compression (`-42%`!)**, and **100 real spatial audio recordings**.
 
 <p>
   <a href="https://kamilahmadhashmi.github.io/nacht-zero/"><img src="https://img.shields.io/badge/PLAY_LIVE-GITHUB_PAGES-b91c1c?style=for-the-badge&logo=githubpages&logoColor=white" alt="Play Live" /></a>
@@ -23,6 +23,11 @@ A gritty, browser-based 3D first-person zombie survival game built independently
 ---
 
 ## Visual Showcase
+
+<p align="center">
+  <img src=".github/screenshots/weapons.png" alt="Upgraded PBR weapon arsenal with battle-scarred military arms" width="100%" />
+</p>
+<p align="center"><em>All 6 upgraded PBR firearms with calibrated battle-scarred tactical arms: Service Pistol, Bolt-Action Sniper, MP5-A2, Remington 870, AK-47 &amp; PKP Pecheneg LMG</em></p>
 
 | Battle-Scarred Military Arms | Drum-Mag Buzzsaw 71 vs Viper MP-40 |
 | :---: | :---: |
@@ -144,14 +149,18 @@ Every push to `main` runs `typecheck → test → build` and auto-deploys to **G
 
 ### Third-Party CC0 / CC BY 4.0 Assets & Open-Source Libraries
 - **Zombie Characters, Blind Stalker & Animations (CC BY 4.0):** `"Zombie Soldier"`, `"Zombie Walker"`, `"Zombie Runner"`, `"Zombie Crawler"`, `"Zombie Brute"`, `"Zombie Bloated"`, `"Zombie Rotten"`, `"Zombie Nurse"`, `"Zombie Woman"`, `"Zombie Worker"`, `"Zombie Prisoner"`, `"Zombie Office Worker"`, and `"Blind Stalker"` by **vinish.dev** ([zombies](https://vinish.dev/free-3d-models/zombies), [monsters](https://vinish.dev/free-3d-models/monsters)), CC BY 4.0 — decimated to ~13k–17k tris via `@gltf-transform/cli`.
-- **Weapon 3D Models (CC0 & CC BY 4.0):**
-  - `pistol_2.glb`, `shotgun_1.glb`, `shotgun_2.glb`, `smg_1.glb`, `rifle_1.glb`, `rifle_2.glb` — Public Domain (**CC0**) listings on [Poly Pizza](https://poly.pizza/).
-  - `smg_buzzsaw.glb` (Buzzsaw 71 drum-mag automatic) — `"AA-12 Redesign"` by **Naudaff3D** ([Sketchfab](https://sketchfab.com/3d-models/aa-12-redesign-c68a127798084ca7b302d6066bc23a25), **CC BY 4.0**), re-textured with procedural wear & packaged via [zees-games/fc-weapons](https://github.com/zees-games/fc-weapons), decimated to `17,759` tris via `@gltf-transform/cli`.
+- **Weapon 3D Models (CC0 & CC BY 4.0, packaged via [zees-games/fc-weapons](https://github.com/zees-games/fc-weapons) & simplified via `@gltf-transform/cli`):**
+  - `pistol_2.glb` (Service Pistol) & `rifle_2.glb` (Bolt-Action Rifle) — **Mateusz Sadek** (Poly Haven, **CC0 1.0**).
+  - `rifle_1.glb` (High-Poly AK-47) — **Lamoot** (OpenGameArt, **CC0 1.0**).
+  - `smg_1.glb` (MP5-A2) — **Gintoki1234** (Sketchfab, **CC BY 4.0**).
+  - `shotgun_1.glb` (Remington 870 Police Magnum) — **8sianDude** (Sketchfab, **CC BY 4.0**).
+  - `shotgun_2.glb` (PKP Pecheneg LMG) — **chipmunkman** (Sketchfab, **CC BY 4.0**).
+  - `smg_buzzsaw.glb` (AA-12 Drum-Mag Automatic) — **Naudaff3D** (Sketchfab, **CC BY 4.0**).
 - **Environment Textures (CC0 1.0):** [Poly Haven](https://polyhaven.com/) (`concrete_wall_008`, `brushed_concrete_03`, `brick_4`, `metal_grate_rusty`, `weathered_brown_planks`, `cobblestone_04`).
 - **Audio — Foley, Footsteps, Impacts, Zombies, Ambience & UI (CC BY 4.0):** `"Oculus Audio Pack 01"` by **Oculus VR, LLC** via [facebookincubator/Meta-open-sound](https://github.com/facebookincubator/Meta-open-sound), **CC BY 4.0**.
 - **Audio — Weapons & Explosions (CC0 1.0):** Curated CC0 recordings via [Deases/GunLib](https://github.com/Deases/GunLib) (Freesound CC0 authors: `elliotlp`, `qubodup`, `LeMudCrab`, `lumikon`, `serøutōnin--deprivəd`, `GFL7`, `IdkMrGarcia`, `MultiMax2121`, `Themiwa100`, `Jaszunio15`, `waxsocks`; `remington_shot.ogg` explicitly excluded due to CC BY-NC 4.0), [PanderMusubi/sound-effects-library-weapons](https://github.com/PanderMusubi/sound-effects-library-weapons) (`ppsh_P_22P.ogg`, CC0 1.0), and [Robj1925/free-sfx-library](https://github.com/Robj1925/free-sfx-library) (`lavender-cc0-sounds/25-CC0-bang-sfx` & `redeclipse-ambience/water_drops.ogg`, CC0 1.0).
 - **Fonts (SIL OFL 1.1 / Apache 2.0):** `Rubik Dirt`, `Staatliches`, `Special Elite`, `Oswald`, `Barlow Condensed`, `JetBrains Mono` via Google Fonts.
 - **Title Screen Design References:** Studied layout/atmosphere techniques from [rishipr/der-koloss-ce](https://github.com/rishipr/der-koloss-ce), [SBUplakankus/world-at-war-ui-toolkit](https://github.com/SBUplakankus/world-at-war-ui-toolkit), and [nzp-team/nzportable](https://github.com/nzp-team/nzportable).
-- **Runtime Libraries:** `three` (MIT), `postprocessing` (Zlib), `three-mesh-bvh` (MIT), `yuka` (MIT), `nipplejs` (MIT).
+- **Runtime Libraries:** `three` (MIT), `postprocessing` (Zlib), `n8ao` (CC0), `three-good-godrays` (MIT), `three.quarks` (MIT), `@dimforge/rapier3d-compat` (Apache-2.0), `peerjs` (MIT), `meshoptimizer` (MIT), `three-mesh-bvh` (MIT), `yuka` (MIT), `nipplejs` (MIT).
 
 *Verification note on live reference access:* During development, automated live browser navigation to `https://nzp.gay/` encountered a network `net::ERR_CONNECTION_RESET` in this environment. Public documentation of Nazi Zombies: Portable's survival mechanics (points economy, perks, Mystery Box, Pack-a-Punch, power-ups, barricades, and waypointing) informed the independent design.

@@ -16,8 +16,12 @@ const hud = new HudController(initialSettings, {
   onReturnToMenu: () => engine.returnToMenu(),
   onMapSelect: (mapId) => engine.previewMap(mapId),
   onSettingsChange: (next) => engine.updateSettings(next),
+  onCoopHost: () => engine.hostCoop(),
+  onCoopJoin: (code) => engine.joinCoop(code),
+  onCoopLeave: () => engine.leaveCoop(),
 });
 
 engine = new GameEngine(mount, initialSettings, (state) => hud.update(state));
+engine.setCoopStatusListener((status, code, isActive) => hud.setCoopStatus(status, code, isActive));
 
 window.addEventListener('beforeunload', () => engine.dispose());

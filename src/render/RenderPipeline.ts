@@ -1,3 +1,4 @@
+import { N8AOPostPass } from 'n8ao';
 import {
   BlendFunction,
   BloomEffect,
@@ -10,12 +11,16 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import * as THREE from 'three';
+import { GodraysPass, GodraysUpsampleQuality } from 'three-good-godrays';
 import type { GraphicsQuality } from '../game/types';
 
 /**
- * Merged single-pass WebGL2 post-processing pipeline built on `pmndrs/postprocessing`
- * plus procedural PMREM bunker environment lighting for realistic metallic speculars.
- * Dynamically scales across Low (bypass), Medium (Bloom), and High (Bloom + Vignette + Grain).
+ * Merged WebGL2 post-processing pipeline built on `pmndrs/postprocessing`:
+ * - Procedural PMREM bunker environment lighting for realistic gun/metal speculars
+ * - Temporally stable screen-space ambient occlusion via `N8AOPostPass` (High)
+ * - Shadow-mapped volumetric moon godrays via `three-good-godrays` (High)
+ * - Bloom, Vignette, subtle Film Grain & ACES Filmic Tone Mapping
+ * Dynamically scales across Low (forward bypass), Medium (Bloom), and High (Full).
  */
 export class RenderPipeline {
   private readonly renderer: THREE.WebGLRenderer;
@@ -25,6 +30,8 @@ export class RenderPipeline {
   private bloom: BloomEffect | null = null;
   private vignette: VignetteEffect | null = null;
   private noise: NoiseEffect | null = null;
+  private godraysPass: GodraysPass | null = null;
+  private moonLight: THREE.DirectionalLight | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private quality: GraphicsQuality = 'high';
 
@@ -38,10 +45,16 @@ export class RenderPipeline {
   }
 
   /**
-   * Builds a procedural dark-bunker night reflection cubemap via PMREMGenerator
-   * so gun steel, brass casings, blast doors, and Pack-a-Punch surfaces gleam naturally
-   * without any external HDRI network fetch.
+   * Binds the active map's shadow-casting directional moonlight so `GodraysPass`
+   * can raymarch volumetric light shafts through the bunker fog and windows.
    */
+  public setMoonLight(light: THREE.DirectionalLight | null): void {
+    this.moonLight = light;
+    if (this.quality === 'high') {
+      this.configure(this.quality);
+    }
+  }
+
   private setupEnvironmentMap(): void {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     pmrem.compileEquirectangularShader();
@@ -49,7 +62,6 @@ export class RenderPipeline {
     const envScene = new THREE.Scene();
     envScene.background = new THREE.Color(0x0c1118);
 
-    // Warm overhead bunker sodium strip
     const topStrip = new THREE.Mesh(
       new THREE.PlaneGeometry(10, 3),
       new THREE.MeshBasicMaterial({ color: 0xffc682, side: THREE.DoubleSide })
@@ -58,7 +70,6 @@ export class RenderPipeline {
     topStrip.rotation.x = Math.PI / 2;
     envScene.add(topStrip);
 
-    // Cold moonlight horizon window strip
     const moonStrip = new THREE.Mesh(
       new THREE.PlaneGeometry(12, 4),
       new THREE.MeshBasicMaterial({ color: 0x5d8fc7, side: THREE.DoubleSide })
@@ -66,7 +77,6 @@ export class RenderPipeline {
     moonStrip.position.set(0, 1.5, -8);
     envScene.add(moonStrip);
 
-    // Subtle warm bounce floor
     const floorStrip = new THREE.Mesh(
       new THREE.PlaneGeometry(12, 12),
       new THREE.MeshBasicMaterial({ color: 0x2a241d, side: THREE.DoubleSide })
@@ -86,20 +96,64 @@ export class RenderPipeline {
     this.disposeComposer();
 
     if (quality === 'low') {
-      // Fast direct forward rendering for low-end GPUs
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.22;
       return;
     }
 
-    // Let EffectComposer own tone mapping via ToneMappingEffect to avoid double tone-mapping
     this.renderer.toneMapping = THREE.NoToneMapping;
 
     const composer = new EffectComposer(this.renderer, {
       frameBufferType: THREE.HalfFloatType,
-      multisampling: quality === 'high' ? 2 : 0,
+      multisampling: 0,
     });
     composer.addPass(new RenderPass(this.scene, this.camera));
+
+    const size = new THREE.Vector2();
+    this.renderer.getDrawingBufferSize(size);
+    const w = Math.max(1, size.x);
+    const h = Math.max(1, size.y);
+
+    if (quality === 'high') {
+      // N8AO contact shadows (wall corners, crates, door frames, zombie feet)
+      try {
+        const aoPass = new N8AOPostPass(this.scene, this.camera, w, h);
+        aoPass.configuration.aoSamples = 8;
+        aoPass.configuration.denoiseSamples = 4;
+        aoPass.configuration.denoiseRadius = 8;
+        aoPass.configuration.aoRadius = 1.55;
+        aoPass.configuration.distanceFalloff = 1.1;
+        aoPass.configuration.intensity = 1.85;
+        aoPass.configuration.color = new THREE.Color(0x040609);
+        aoPass.configuration.halfRes = true;
+        aoPass.configuration.depthAwareUpsampling = true;
+        aoPass.configuration.gammaCorrection = false;
+        composer.addPass(aoPass);
+      } catch (err) {
+        console.warn('[RenderPipeline] N8AOPostPass unavailable, continuing without AO:', err);
+      }
+
+      // Screen-space raymarched volumetric moon godrays slicing through the fog
+      if (this.moonLight && this.moonLight.castShadow && this.camera instanceof THREE.PerspectiveCamera) {
+        try {
+          const godraysPass = new GodraysPass(this.moonLight, this.camera, {
+            density: 1 / 165,
+            maxDensity: 0.19,
+            distanceAttenuation: 2.2,
+            color: new THREE.Color(0x7ca7db),
+            raymarchSteps: 28,
+            resolutionScale: 0.5,
+            upsampleQuality: GodraysUpsampleQuality.LOW,
+            blur: true,
+            gammaCorrection: false,
+          });
+          composer.addPass(godraysPass);
+          this.godraysPass = godraysPass;
+        } catch (err) {
+          console.warn('[RenderPipeline] GodraysPass unavailable, continuing without godrays:', err);
+        }
+      }
+    }
 
     const bloom = new BloomEffect({
       mipmapBlur: true,
@@ -137,6 +191,12 @@ export class RenderPipeline {
     if (this.noise) {
       this.noise.blendMode.opacity.value = THREE.MathUtils.lerp(0.18, noiseOpacity, t);
     }
+    if (this.godraysPass) {
+      this.godraysPass.setParams({
+        density: THREE.MathUtils.lerp(1 / 165, 1 / 100, t),
+        maxDensity: THREE.MathUtils.lerp(0.19, 0.34, t),
+      });
+    }
   }
 
   public setHoundMood(isHoundRound: boolean): void {
@@ -162,6 +222,7 @@ export class RenderPipeline {
     this.bloom = null;
     this.vignette = null;
     this.noise = null;
+    this.godraysPass = null;
   }
 
   public dispose(): void {

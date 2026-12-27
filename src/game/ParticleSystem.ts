@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { DecalGeometry } from 'three/examples/jsm/geometries/DecalGeometry.js';
+import { QuarksVfx } from './QuarksVfx';
 
 interface Particle {
   mesh: THREE.Mesh;
@@ -52,9 +54,13 @@ export class ParticleSystem {
   private readonly beams: BeamFx[] = [];
   private readonly rings: RingFx[] = [];
   private readonly decals: THREE.Mesh[] = [];
+  private readonly projectedDecals: THREE.Mesh[] = [];
   private readonly bloodPools: THREE.Mesh[] = [];
   private decalCursor = 0;
   private bloodPoolCursor = 0;
+  private readonly quarks: QuarksVfx;
+  private readonly bloodDecalMat: THREE.MeshBasicMaterial;
+  private readonly scorchDecalMat: THREE.MeshBasicMaterial;
 
   private readonly boxGeo = new THREE.BoxGeometry(0.06, 0.06, 0.06);
   private readonly splinterGeo = new THREE.BoxGeometry(0.24, 0.05, 0.03);
@@ -98,6 +104,25 @@ export class ParticleSystem {
     this.scene = scene;
     this.glowTex = glowTex;
     this.smokeTex = smokeTex;
+    this.quarks = new QuarksVfx(scene);
+    this.bloodDecalMat = new THREE.MeshBasicMaterial({
+      color: 0x4c090b,
+      map: smokeTex ?? undefined,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+    });
+    this.scorchDecalMat = new THREE.MeshBasicMaterial({
+      color: 0x0a0908,
+      map: smokeTex ?? undefined,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+    });
     this.tracerGeo.rotateX(Math.PI / 2);
 
     for (let i = 0; i < maxParticles; i++) {
@@ -231,6 +256,7 @@ export class ParticleSystem {
   }
 
   public burstMuzzleSmoke(pos: THREE.Vector3): void {
+    this.quarks.burstMuzzleSparks(pos, 0xffd180);
     this.spawnPuff(
       pos,
       (Math.random() - 0.5) * 0.45,
@@ -246,6 +272,7 @@ export class ParticleSystem {
   }
 
   public burstBlood(pos: THREE.Vector3, headshot: boolean): void {
+    this.quarks.burstBloodMist(pos, headshot);
     const count = headshot ? 24 : 11;
     for (let i = 0; i < count; i++) {
       const col = headshot && i % 3 === 0 ? 0xef4444 : i % 2 === 0 ? 0x8a1010 : 0x3f0808;
@@ -466,7 +493,42 @@ export class ParticleSystem {
     void this.tmpUp;
   }
 
+  /**
+   * Projects a conformed `DecalGeometry` splatter or scorch mark onto an actual world mesh
+   * so marks wrap cleanly around pillars, crates, walls, and floors without floating corners.
+   */
+  public addProjectedDecal(
+    target: THREE.Mesh,
+    pos: THREE.Vector3,
+    normal: THREE.Vector3,
+    kind: 'blood' | 'scorch',
+    size = 0.9
+  ): void {
+    try {
+      const dummy = new THREE.Object3D();
+      dummy.position.copy(pos);
+      dummy.lookAt(pos.x + normal.x, pos.y + normal.y, pos.z + normal.z);
+      dummy.rotateZ(Math.random() * Math.PI * 2);
+      const geo = new DecalGeometry(target, pos, dummy.rotation, new THREE.Vector3(size, size, 0.35));
+      const mesh = new THREE.Mesh(geo, kind === 'blood' ? this.bloodDecalMat : this.scorchDecalMat);
+      this.scene.add(mesh);
+      this.projectedDecals.push(mesh);
+      if (this.projectedDecals.length > 48) {
+        const old = this.projectedDecals.shift()!;
+        this.scene.remove(old);
+        old.geometry.dispose();
+      }
+    } catch {
+      // Non-indexed/incompatible geometry falls back gracefully without crashing
+    }
+  }
+
+  public burstQuarksExplosion(pos: THREE.Vector3, scale = 1): void {
+    this.quarks.burstExplosion(pos, scale);
+  }
+
   public update(dt: number): void {
+    this.quarks.update(dt);
     for (const p of this.particles) {
       if (p.life <= 0) continue;
       p.life -= dt;
@@ -546,6 +608,14 @@ export class ParticleSystem {
       (pf.sprite.material as THREE.Material).dispose();
     }
     for (const d of this.decals) this.scene.remove(d);
+    for (const pd of this.projectedDecals) {
+      this.scene.remove(pd);
+      pd.geometry.dispose();
+    }
+    this.projectedDecals.length = 0;
+    this.quarks.dispose();
+    this.bloodDecalMat.dispose();
+    this.scorchDecalMat.dispose();
     for (const bp of this.bloodPools) this.scene.remove(bp);
     for (const b of this.beams) {
       this.scene.remove(b.obj);

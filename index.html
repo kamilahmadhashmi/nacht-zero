@@ -78,6 +78,7 @@
 
           <nav class="menu-actions" aria-label="Main actions">
             <button type="button" id="btn-deploy" class="m-btn m-btn-play">PLAY</button>
+            <button type="button" id="btn-open-coop" class="m-btn">CO-OP</button>
             <button type="button" id="btn-open-settings" class="m-btn">SETTINGS</button>
             <button type="button" id="btn-open-records" class="m-btn">RECORDS</button>
           </nav>
@@ -309,6 +310,33 @@
         <div id="records-body" class="records-body"></div>
         <div class="dialog-foot">
           <form method="dialog"><button type="submit" class="btn-secondary">CLOSE</button></form>
+        </div>
+      </dialog>
+
+      <!-- NATIVE DIALOG: SERVERLESS CO-OP (PeerJS WebRTC) -->
+      <dialog id="coop-dialog" class="game-dialog" closedby="any" aria-labelledby="coop-title">
+        <div class="dialog-head">
+          <h1 id="coop-title">SQUAD CO-OP</h1>
+          <form method="dialog"><button type="submit" class="btn-close" aria-label="Close co-op">×</button></form>
+        </div>
+        <div class="coop-body">
+          <p id="coop-status" class="coop-status">Solo mode — host or join a 5-character squad code (up to 4 players).</p>
+          <div class="coop-code-row">
+            <span class="config-label">SQUAD CODE</span>
+            <strong id="coop-code" class="coop-code">-----</strong>
+            <button type="button" id="btn-coop-copy" class="btn-ghost" hidden>COPY</button>
+          </div>
+          <div class="coop-actions">
+            <button type="button" id="btn-coop-host" class="btn-primary">HOST SQUAD</button>
+            <button type="button" id="btn-coop-leave" class="btn-ghost" hidden>LEAVE</button>
+          </div>
+          <div class="coop-join-row">
+            <input type="text" id="coop-join-input" maxlength="8" placeholder="ENTER CODE" autocomplete="off" aria-label="Squad room code" />
+            <button type="button" id="btn-coop-join" class="btn-secondary">JOIN</button>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <form method="dialog"><button type="submit" class="btn-secondary">DONE</button></form>
         </div>
       </dialog>
     </div>
