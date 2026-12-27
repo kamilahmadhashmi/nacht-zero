@@ -8,6 +8,12 @@ import {
   parseCoopMessage,
   pickNearestAliveTarget,
 } from '../src/net/CoopProtocol';
+import {
+  encodeConnectPacket,
+  encodePublishPacket,
+  encodeSubscribePacket,
+  parseMqttFrames,
+} from '../src/net/MqttWsRelay';
 
 describe('CoopProtocol encoding', () => {
   it('round-trips all zombie archetypes and clamps invalid indices safely', () => {
@@ -196,5 +202,43 @@ describe('Squad targeting & wipe rules', () => {
     expect(isSquadWiped([{ state: 'downed' }, { state: 'dead' }])).toBe(true);
     expect(isSquadWiped([{ state: 'downed' }, { state: 'alive' }])).toBe(false);
     expect(isSquadWiped([{ state: 'alive' }])).toBe(false);
+  });
+});
+
+describe('MqttWsRelay framing', () => {
+  it('encodes CONNECT with Last Will and SUBSCRIBE cleanly', () => {
+    const conn = encodeConnectPacket('nz_h_test1', 25, 'nz-coop-v1/ABCDE/h', '{"k":"leave"}');
+    expect(conn[0]).toBe(0x10);
+    expect(conn.length).toBeGreaterThan(20);
+
+    const sub = encodeSubscribePacket(1, ['nz-coop-v1/ABCDE/c/+']);
+    expect(sub[0]).toBe(0x82);
+    expect(sub[sub.length - 1]).toBe(0);
+  });
+
+  it('round-trips concatenated CONNACK and PUBLISH packets including partial frames', () => {
+    const pubA = encodePublishPacket('nz-coop-v1/ABCDE/h', '{"f":"h1","k":"leave"}');
+    const pubB = encodePublishPacket('nz-coop-v1/ABCDE/r/c1', '{"f":"c1","m":{"type":"round","round":2,"zombiesToSpawn":8}}');
+    const connAck = new Uint8Array([0x20, 0x02, 0x00, 0x00]);
+    const combined = new Uint8Array(connAck.length + pubA.length + pubB.length);
+    combined.set(connAck, 0);
+    combined.set(pubA, connAck.length);
+    combined.set(pubB, connAck.length + pubA.length);
+
+    // Split mid-frame to ensure streaming parser holds leftover bytes cleanly
+    const cut = combined.length - 7;
+    const p1 = parseMqttFrames(combined.subarray(0, cut));
+    expect(p1.connAckCode).toBe(0);
+    expect(p1.publishes).toHaveLength(1);
+    expect(p1.publishes[0].topic).toBe('nz-coop-v1/ABCDE/h');
+
+    const tail = new Uint8Array(p1.rest.length + (combined.length - cut));
+    tail.set(p1.rest, 0);
+    tail.set(combined.subarray(cut), p1.rest.length);
+    const p2 = parseMqttFrames(tail);
+    expect(p2.publishes).toHaveLength(1);
+    expect(p2.publishes[0].topic).toBe('nz-coop-v1/ABCDE/r/c1');
+    expect(p2.publishes[0].payload).toContain('"round":2');
+    expect(p2.rest.length).toBe(0);
   });
 });
