@@ -304,6 +304,9 @@ export class HudController {
     this.el.hud.classList.toggle('hidden', s.phase !== 'playing' && s.phase !== 'reviving');
     this.el.pause.classList.toggle('hidden', s.phase !== 'paused');
     this.el.gameover.classList.toggle('hidden', s.phase !== 'gameover');
+    if ((s.phase === 'playing' || s.phase === 'reviving') && this.el.coopDialog.open) {
+      this.el.coopDialog.close();
+    }
 
     const dmgOp = s.damageAlpha.toFixed(2);
     if (dmgOp !== this.lastDmgVig) { this.lastDmgVig = dmgOp; this.el.dmgVig.style.opacity = dmgOp; }
