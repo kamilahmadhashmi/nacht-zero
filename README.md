@@ -293,7 +293,7 @@ nacht-zero/
 
 ## Inspiration & Credits
 
-Inspired by **[nzp.gay](https://nzp.gay/)** (*Nazi Zombies: Portable*) — this project is an **independent original implementation** built from scratch in TypeScript and Three.js without copying proprietary source code or assets. Publicly documented survival mechanics (points economy, perks, Mystery Box, Pack-a-Punch, power-ups, barricades, and round progression) informed the design.
+this project is an **independent original implementation** built from scratch in TypeScript and Three.js without copying proprietary source code or assets. Publicly documented survival mechanics (points economy, perks, Mystery Box, Pack-a-Punch, power-ups, barricades, and round progression) informed the design.
 
 *Verification note:* Automated live navigation to `https://nzp.gay/` encountered `net::ERR_CONNECTION_RESET` in the build environment.
 
