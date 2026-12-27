@@ -16,6 +16,8 @@ An independent browser-based 3D first-person zombie survival horror game built i
   <img src="https://img.shields.io/badge/Vitest-23%2F23_PASS-14532d?style=for-the-badge&logo=vitest&logoColor=4ade80" alt="23 of 23 Vitest checks passing" />
 </p>
 
+**Play Live:** [nacht-zero.vercel.app](https://nacht-zero.vercel.app/) · [kamilahmadhashmi.github.io/nacht-zero](https://kamilahmadhashmi.github.io/nacht-zero/)
+
 Created by **[Kamil Ahmad Hashmi](https://github.com/kamilahmadhashmi)**
 
 </div>
