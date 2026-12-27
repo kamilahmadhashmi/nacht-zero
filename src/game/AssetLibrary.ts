@@ -1,0 +1,327 @@
+import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { MapId, WeaponId, ZombieArchetype } from './types';
+
+export interface LoadedZombieAsset {
+  scene: THREE.Object3D;
+  clips: THREE.AnimationClip[];
+  baseScale: number;
+  minYOffset: number;
+}
+
+export interface LoadedWeaponAsset {
+  scene: THREE.Object3D;
+  length: number;
+  muzzleZ: number;
+  muzzleY: number;
+}
+
+/**
+ * Loads, caches, and auto-normalizes CC0 / CC-BY-4.0 3D `.glb` models:
+ * - 6 gritty horror rigged & animated zombies from vinish.dev (CC BY 4.0)
+ * - 6 sculpted Public Domain firearm models from Poly Pizza (CC0)
+ * Uses `SkeletonUtils.clone()` so every zombie owns an independent AnimationMixer + Jaw bone.
+ */
+export class AssetLibrary {
+  private readonly loader = new GLTFLoader();
+  private readonly zombieAssets = new Map<string, LoadedZombieAsset>();
+  private readonly weaponAssets = new Map<string, THREE.Object3D>();
+  private loadPromise: Promise<void> | null = null;
+  public ready = false;
+
+  public preload(onProgress?: (pct: number, label: string) => void): Promise<void> {
+    if (this.loadPromise) return this.loadPromise;
+
+    const entries: { key: string; url: string; kind: 'zombie' | 'weapon'; targetSize: number }[] = [
+      { key: 'soldier', url: './models/zombie_soldier.glb', kind: 'zombie', targetSize: 1.88 },
+      { key: 'walker', url: './models/zombie_walker.glb', kind: 'zombie', targetSize: 1.85 },
+      { key: 'runner', url: './models/zombie_runner.glb', kind: 'zombie', targetSize: 1.8 },
+      { key: 'crawler', url: './models/zombie_crawler.glb', kind: 'zombie', targetSize: 0.96 },
+      { key: 'brute', url: './models/zombie_brute.glb', kind: 'zombie', targetSize: 2.24 },
+      { key: 'bloated', url: './models/zombie_bloated.glb', kind: 'zombie', targetSize: 1.96 },
+      { key: 'rotten', url: './models/zombie_rotten.glb', kind: 'zombie', targetSize: 1.84 },
+      { key: 'nurse', url: './models/zombie_nurse.glb', kind: 'zombie', targetSize: 1.76 },
+      { key: 'woman', url: './models/zombie_woman.glb', kind: 'zombie', targetSize: 1.74 },
+      { key: 'worker', url: './models/zombie_worker.glb', kind: 'zombie', targetSize: 1.88 },
+      { key: 'prisoner', url: './models/zombie_prisoner.glb', kind: 'zombie', targetSize: 1.86 },
+      { key: 'office', url: './models/zombie_office.glb', kind: 'zombie', targetSize: 1.85 },
+      { key: 'hound', url: './models/zombie_hound.glb', kind: 'zombie', targetSize: 1.56 },
+      { key: 'pistol', url: './models/pistol_2.glb', kind: 'weapon', targetSize: 0.28 },
+      { key: 'shotgun_a', url: './models/shotgun_1.glb', kind: 'weapon', targetSize: 0.78 },
+      { key: 'shotgun_b', url: './models/shotgun_2.glb', kind: 'weapon', targetSize: 0.74 },
+      { key: 'smg', url: './models/smg_1.glb', kind: 'weapon', targetSize: 0.56 },
+      { key: 'smg_buzzsaw', url: './models/smg_buzzsaw.glb', kind: 'weapon', targetSize: 0.74 },
+      { key: 'rifle_a', url: './models/rifle_1.glb', kind: 'weapon', targetSize: 0.84 },
+      { key: 'rifle_b', url: './models/rifle_2.glb', kind: 'weapon', targetSize: 0.82 },
+    ];
+
+    let done = 0;
+    this.loadPromise = Promise.all(
+      entries.map(async (e) => {
+        try {
+          const gltf = await this.loadGlb(e.url);
+          if (e.kind === 'zombie') {
+            this.prepareZombie(e.key, gltf, e.targetSize);
+          } else {
+            this.prepareWeapon(e.key, gltf, e.targetSize);
+          }
+        } catch (err) {
+          console.warn(`[AssetLibrary] Failed to load ${e.url}:`, err);
+        } finally {
+          done++;
+          onProgress?.(Math.round((done / entries.length) * 100), e.key.toUpperCase());
+        }
+      })
+    ).then(() => {
+      this.ready = true;
+    });
+
+    return this.loadPromise;
+  }
+
+  private loadGlb(url: string): Promise<GLTF> {
+    return new Promise((resolve, reject) => {
+      this.loader.load(url, resolve, undefined, reject);
+    });
+  }
+
+  private prepareZombie(key: string, gltf: GLTF, targetHeight: number): void {
+    const root = gltf.scene;
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const safeH = Math.max(0.001, size.y);
+    const scale = targetHeight / safeH;
+
+    // Preserve vinish.dev's vertex colors (`COLOR_0`), blood, dirt & PBR maps verbatim!
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        obj.frustumCulled = false; // prevent skinned animation culling pop
+        const mat = obj.material;
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          const hasVC = Boolean(obj.geometry.attributes.color);
+          if (hasVC) mat.vertexColors = true;
+          mat.roughness = Math.max(0.55, mat.roughness);
+          mat.envMapIntensity = 0.72;
+          mat.needsUpdate = true;
+        }
+      }
+    });
+
+    this.zombieAssets.set(key, {
+      scene: root,
+      clips: gltf.animations ?? [],
+      baseScale: scale,
+      minYOffset: -box.min.y * scale,
+    });
+  }
+
+  private prepareWeapon(key: string, gltf: GLTF, targetLength: number): void {
+    const wrapper = new THREE.Group();
+    const model = gltf.scene;
+    model.updateMatrixWorld(true);
+
+    // Fix rifle_2.glb which is authored lying flat on its side (thin axis along Y instead of X).
+    if (key === 'rifle_b') {
+      model.rotation.z = -Math.PI / 2;
+      model.updateMatrixWorld(true);
+    }
+
+    const rawBox = new THREE.Box3().setFromObject(model);
+    const rawSize = new THREE.Vector3();
+    rawBox.getSize(rawSize);
+
+    if (rawSize.x > rawSize.z) {
+      model.rotation.y = Math.PI / 2;
+      model.updateMatrixWorld(true);
+    }
+
+    const box = new THREE.Box3().setFromObject(model);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    const maxLen = Math.max(0.001, Math.max(size.x, size.z));
+    const scale = targetLength / maxLen;
+    model.scale.multiplyScalar(scale);
+    model.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+
+    model.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+        if (obj.material instanceof THREE.MeshStandardMaterial) {
+          obj.material.envMapIntensity = 0.95;
+          obj.material.needsUpdate = true;
+        }
+      }
+    });
+
+    wrapper.add(model);
+    this.weaponAssets.set(key, wrapper);
+  }
+
+  public cloneZombie(
+    archetype: ZombieArchetype,
+    variantSeed: number,
+    mapId: MapId = 'kalten'
+  ): {
+    root: THREE.Group;
+    clips: THREE.AnimationClip[];
+    materials: THREE.MeshStandardMaterial[];
+    jawBone: THREE.Object3D | null;
+    vaultBones: {
+      spine: THREE.Object3D | null;
+      leftUpLeg: THREE.Object3D | null;
+      rightUpLeg: THREE.Object3D | null;
+      leftLeg: THREE.Object3D | null;
+      rightLeg: THREE.Object3D | null;
+      leftArm: THREE.Object3D | null;
+      rightArm: THREE.Object3D | null;
+    };
+    height: number;
+  } | null {
+    let key: string;
+    if (archetype === 'hound') key = 'hound';
+    else if (archetype === 'brute') key = 'brute';
+    else if (archetype === 'crawler') key = 'crawler';
+    else if (archetype === 'bloated') key = 'bloated';
+    else if (archetype === 'runner') {
+      // Alternate fast runner & exposed-ribcage Rotten sprinter!
+      key = variantSeed % 2 === 0 ? 'rotten' : 'runner';
+    } else {
+      // Rich bloody horror horde mix tailored to each map!
+      const kaltenPool = ['rotten', 'soldier', 'nurse', 'woman', 'soldier', 'walker', 'office', 'prisoner'];
+      const depotPool = ['rotten', 'worker', 'prisoner', 'nurse', 'woman', 'walker', 'office', 'soldier'];
+      const pool = mapId === 'kalten' ? kaltenPool : depotPool;
+      key = pool[variantSeed % pool.length];
+    }
+
+    const asset = this.zombieAssets.get(key) ?? this.zombieAssets.get('soldier') ?? this.zombieAssets.get('walker');
+    if (!asset) return null;
+
+    const cloned = SkeletonUtils.clone(asset.scene);
+    const jitter = archetype === 'brute' ? 1.0 : 0.96 + (variantSeed % 4) * 0.025;
+    cloned.scale.setScalar(asset.baseScale * jitter);
+    cloned.position.y = asset.minYOffset * jitter;
+
+    let jawBone: THREE.Object3D | null = null;
+    const vaultBones: {
+      spine: THREE.Object3D | null;
+      leftUpLeg: THREE.Object3D | null;
+      rightUpLeg: THREE.Object3D | null;
+      leftLeg: THREE.Object3D | null;
+      rightLeg: THREE.Object3D | null;
+      leftArm: THREE.Object3D | null;
+      rightArm: THREE.Object3D | null;
+    } = {
+      spine: null,
+      leftUpLeg: null,
+      rightUpLeg: null,
+      leftLeg: null,
+      rightLeg: null,
+      leftArm: null,
+      rightArm: null,
+    };
+    const materials: THREE.MeshStandardMaterial[] = [];
+    cloned.traverse((obj) => {
+      if (/jaw/i.test(obj.name)) jawBone = obj;
+      else if (obj.name === 'mixamorig:Spine1') vaultBones.spine = obj;
+      else if (obj.name === 'mixamorig:LeftUpLeg') vaultBones.leftUpLeg = obj;
+      else if (obj.name === 'mixamorig:RightUpLeg') vaultBones.rightUpLeg = obj;
+      else if (obj.name === 'mixamorig:LeftLeg') vaultBones.leftLeg = obj;
+      else if (obj.name === 'mixamorig:RightLeg') vaultBones.rightLeg = obj;
+      else if (obj.name === 'mixamorig:LeftArm') vaultBones.leftArm = obj;
+      else if (obj.name === 'mixamorig:RightArm') vaultBones.rightArm = obj;
+      if (obj instanceof THREE.Mesh) {
+        obj.frustumCulled = false;
+        if (obj.material instanceof THREE.MeshStandardMaterial) {
+          // Clone per zombie so hit-flash tinting never flashes the entire horde!
+          const m = obj.material.clone();
+          if (archetype === 'hound') {
+            // Preserve the Blind Stalker's pale ribbed horror texture & dark claws verbatim!
+            m.roughness = Math.max(0.58, m.roughness);
+            m.envMapIntensity = 0.85;
+          }
+          obj.material = m;
+          materials.push(m);
+        }
+      }
+    });
+
+    const holder = new THREE.Group();
+    holder.rotation.order = 'YXZ';
+    holder.add(cloned);
+    const height =
+      archetype === 'hound'
+        ? 1.56
+        : archetype === 'brute'
+          ? 2.24
+          : archetype === 'crawler'
+            ? 0.96
+            : archetype === 'bloated'
+              ? 1.96
+              : 1.85 * jitter;
+    return { root: holder, clips: asset.clips, materials, jawBone, vaultBones, height };
+  }
+
+  public cloneWeapon(id: WeaponId, upgraded: boolean, papCamoTex: THREE.Texture, papColor: number): LoadedWeaponAsset | null {
+    const map: Partial<Record<WeaponId, string>> = {
+      ironhand: 'pistol',
+      stahl: 'rifle_b',
+      viper: 'smg',
+      trencher: 'shotgun_a',
+      valkyrie: 'rifle_a',
+      buzzsaw: 'smg_buzzsaw',
+      wraith: 'shotgun_b',
+    };
+    const key = map[id];
+    if (!key) return null;
+    const base = this.weaponAssets.get(key);
+    if (!base) return null;
+
+    const clone = base.clone(true);
+    if (upgraded) {
+      clone.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+          obj.material = new THREE.MeshStandardMaterial({
+            map: papCamoTex,
+            emissive: new THREE.Color(papColor),
+            emissiveIntensity: 0.55,
+            roughness: 0.25,
+            metalness: 0.85,
+          });
+        }
+      });
+    }
+
+    const box = new THREE.Box3().setFromObject(clone);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+
+    // Exact bore-axis muzzle heights measured from each normalized weapon profile
+    const muzzleYRatio: Record<string, number> = {
+      pistol: 0.37,
+      rifle_a: 0.31,
+      rifle_b: 0.38,
+      shotgun_a: 0.38,
+      shotgun_b: 0.41,
+      smg: 0.33,
+      smg_buzzsaw: 0.155,
+    };
+
+    return {
+      scene: clone,
+      length: Math.max(size.x, size.z),
+      muzzleZ: box.min.z - 0.025,
+      muzzleY: size.y * (muzzleYRatio[key] ?? 0.34),
+    };
+  }
+}
+
+export const assetLibrary = new AssetLibrary();

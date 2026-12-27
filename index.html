@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0d10" />
+    <title>NACHT ZERO — Bunker Zombie Survival</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=JetBrains+Mono:wght@500;700&family=Oswald:wght@500;600;700&family=Rubik+Dirt&family=Special+Elite&family=Staatliches&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      html, body { margin: 0; background: #070606; color: #dfd6c3; overflow: hidden; }
+      .hidden, dialog:not([open]) { display: none !important; }
+      .svg-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+      .title-tally { width: 195px; height: 28px; }
+      .menu-overlay { opacity: 0; }
+    </style>
+    <link rel="stylesheet" href="/src/styles/main.css" />
+  </head>
+  <body>
+    <div id="game-root">
+      <div id="canvas-mount" aria-label="3D Survival Arena"></div>
+
+      <!-- Atmospheric screen feedback layers -->
+      <div id="vignette-damage" class="screen-fx" aria-hidden="true"></div>
+      <div id="vignette-heal" class="screen-fx" aria-hidden="true"></div>
+      <div id="flash-nuke" class="screen-fx" aria-hidden="true"></div>
+      <div id="vignette-base" class="screen-fx" aria-hidden="true"></div>
+
+      <!-- MAIN MENU (Live 3D background camera — survival-horror film title) -->
+      <main id="menu-overlay" class="overlay menu-overlay">
+        <!-- SVG filter definitions for distressed eroded title lettering -->
+        <svg class="svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
+          <defs>
+            <filter id="nz-erode" x="-6%" y="-10%" width="112%" height="125%" color-interpolation-filters="sRGB">
+              <feTurbulence type="fractalNoise" baseFrequency="0.045 0.09" numOctaves="3" seed="7" result="noise" />
+              <feDisplacementMap in="SourceGraphic" in2="noise" scale="3.4" xChannelSelector="R" yChannelSelector="G" result="torn" />
+            </filter>
+            <filter id="nz-blood-drip" x="-10%" y="-10%" width="120%" height="140%" color-interpolation-filters="sRGB">
+              <feTurbulence type="fractalNoise" baseFrequency="0.028 0.16" numOctaves="2" seed="19" result="dripNoise" />
+              <feDisplacementMap in="SourceGraphic" in2="dripNoise" scale="4.5" xChannelSelector="R" yChannelSelector="G" />
+            </filter>
+          </defs>
+        </svg>
+
+        <!-- Atmospheric 35mm film grain, scratches, ash/embers & dim vignette -->
+        <div class="menu-fx" aria-hidden="true">
+          <div class="menu-vignette"></div>
+          <div class="menu-grain"></div>
+          <div class="menu-scratches"></div>
+          <div class="menu-ash">
+            <i></i><i></i><i></i><i></i><i></i><i></i>
+            <i></i><i></i><i></i><i></i><i></i><i></i>
+          </div>
+          <div class="menu-blood-edge"></div>
+        </div>
+
+        <div class="menu-stamp tl" aria-hidden="true">FILE 07</div>
+        <div class="menu-stamp tr" aria-label="Creator credit">MADE BY KAMIL</div>
+
+        <div class="menu-frame">
+          <header class="menu-brand">
+            <h1 class="title" aria-label="Nacht Zero">
+              <span class="title-line title-nacht" data-text="NACHT">NACHT</span>
+              <span class="title-line title-zero" data-text="ZERO">ZERO</span>
+            </h1>
+            <!-- Hand-scratched 4-bar + slash blood tally mark -->
+            <svg class="title-tally" viewBox="0 0 180 28" aria-hidden="true">
+              <path d="M12 4 L15 24 M30 3 L28 25 M46 5 L49 23 M64 4 L62 24" stroke="#8f1818" stroke-width="3.2" stroke-linecap="round" />
+              <path d="M5 20 L74 7" stroke="#c82828" stroke-width="3.4" stroke-linecap="round" />
+              <path d="M88 15 L174 14" stroke="rgba(220,210,192,0.28)" stroke-width="1" stroke-dasharray="6 4 22 5" />
+            </svg>
+            <p class="tagline">Hold the line. They do not stop.</p>
+          </header>
+
+          <nav class="menu-actions" aria-label="Main actions">
+            <button type="button" id="btn-deploy" class="m-btn m-btn-play">PLAY</button>
+            <button type="button" id="btn-open-settings" class="m-btn">SETTINGS</button>
+            <button type="button" id="btn-open-records" class="m-btn">RECORDS</button>
+          </nav>
+
+          <section class="menu-config" aria-label="Deployment options">
+            <div class="config-row">
+              <span class="config-label">ZONE</span>
+              <div class="segmented" role="group" aria-label="Select map">
+                <button type="button" class="seg-btn hidden" data-map="kalten" hidden aria-hidden="true">OUTPOST KALTEN</button>
+                <button type="button" class="seg-btn active" data-map="depot">ASHEN DEPOT</button>
+              </div>
+            </div>
+
+            <div class="config-row">
+              <span class="config-label">MODE</span>
+              <div class="segmented" role="group" aria-label="Select difficulty">
+                <button type="button" class="seg-btn" data-diff="recruit">RECRUIT</button>
+                <button type="button" class="seg-btn active" data-diff="soldier">SOLDIER</button>
+                <button type="button" class="seg-btn" data-diff="nightmare">NIGHTMARE</button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <details class="controls-drawer">
+          <summary>CONTROLS</summary>
+          <div class="controls-grid" aria-label="Controls reference">
+            <span><kbd>WASD</kbd> Move</span>
+            <span><kbd>MOUSE</kbd> Aim</span>
+            <span><kbd>LMB</kbd> Fire</span>
+            <span><kbd>RMB</kbd> ADS</span>
+            <span><kbd>E</kbd> Buy / Repair</span>
+            <span><kbd>R</kbd> Reload</span>
+            <span><kbd>F</kbd> Knife</span>
+            <span><kbd>G</kbd> Grenade</span>
+            <span><kbd>H</kbd> Heal</span>
+            <span><kbd>SHIFT</kbd> Sprint</span>
+            <span><kbd>1/2/Q</kbd> Swap</span>
+            <span><kbd>ESC</kbd> Pause</span>
+          </div>
+        </details>
+      </main>
+
+      <!-- IN-GAME HUD -->
+      <div id="hud" class="hud hidden" aria-live="polite">
+        <div class="hud-tr-credit" aria-label="Creator credit">MADE BY KAMIL</div>
+        <!-- Top Left: Zone, Power & Active Perks -->
+        <div class="hud-tl">
+          <div class="hud-meta">
+            <span id="hud-zone" class="zone-name">COMMAND BUNKER</span>
+            <span id="hud-power" class="power-pill off">NO POWER</span>
+            <span id="hud-fps" class="fps-readout">60 FPS</span>
+          </div>
+          <div id="hud-perks" class="perk-row" aria-label="Active perks"></div>
+          <div class="health-wrap">
+            <div class="health-bar"><div id="hud-hp-fill" class="health-fill"></div></div>
+            <span id="hud-hp-text" class="health-num">100</span>
+          </div>
+        </div>
+
+        <!-- Top Center: Power-up Timers & Wave Banner -->
+        <div class="hud-tc">
+          <div id="hud-powerups" class="powerup-row"></div>
+          <div id="hud-banner" class="wave-banner">
+            <div id="banner-title" class="banner-title"></div>
+            <div id="banner-sub" class="banner-sub"></div>
+          </div>
+        </div>
+
+        <!-- Center Crosshair & Hitmarker -->
+        <div id="crosshair-wrap" class="crosshair-wrap">
+          <div id="crosshair" class="crosshair">
+            <span class="ch-line ch-top"></span>
+            <span class="ch-line ch-bot"></span>
+            <span class="ch-line ch-left"></span>
+            <span class="ch-line ch-right"></span>
+            <span class="ch-dot"></span>
+          </div>
+          <div id="hitmarker" class="hitmarker" aria-hidden="true">
+            <span class="hm-a"></span>
+            <span class="hm-b"></span>
+          </div>
+        </div>
+
+        <!-- Bottom Center: Interact Prompt & Reload -->
+        <div class="hud-bc">
+          <div id="interact-prompt" class="interact-prompt hidden">
+            <kbd id="interact-key">E</kbd>
+            <div class="interact-body">
+              <span id="interact-label" class="interact-label"></span>
+              <span id="interact-sub" class="interact-sub"></span>
+            </div>
+            <span id="interact-cost" class="interact-cost"></span>
+          </div>
+          <div id="reload-wrap" class="reload-wrap hidden">
+            <span>RELOADING</span>
+            <div class="reload-bar"><div id="reload-fill" class="reload-fill"></div></div>
+          </div>
+          <div id="lock-hint" class="lock-hint hidden">CLICK VIEWPORT TO LOCK AIM · ESC TO PAUSE</div>
+        </div>
+
+        <!-- Bottom Left: Points, Popups & Tally Round Counter -->
+        <div class="hud-bl">
+          <div id="hud-popups" class="popup-stack"></div>
+          <div class="points-box">
+            <span id="hud-points" class="points-val">500</span>
+            <span class="points-unit">PTS</span>
+          </div>
+          <div class="round-box">
+            <div id="hud-round-tallies" class="round-tallies" aria-label="Current round"></div>
+            <span id="hud-remaining" class="round-remaining">6 LEFT</span>
+          </div>
+        </div>
+
+        <!-- Bottom Right: Weapon, Ammo, Grenades & Stamina -->
+        <div class="hud-br">
+          <div class="weapon-meta">
+            <span id="hud-weapon-sec" class="weapon-sec"></span>
+            <span id="hud-weapon-name" class="weapon-name">IRONHAND M11</span>
+          </div>
+          <div class="ammo-box">
+            <span id="hud-ammo-mag" class="ammo-mag">8</span>
+            <span class="ammo-sep">/</span>
+            <span id="hud-ammo-res" class="ammo-res">80</span>
+          </div>
+          <div class="utility-row">
+            <div id="hud-medkits" class="medkit-badge" aria-label="Health kits">[H] + 5</div>
+            <div id="hud-grenades" class="grenade-pips" aria-label="Grenades"></div>
+            <div class="stamina-bar" aria-label="Stamina"><div id="hud-stamina-fill" class="stamina-fill"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAUSE OVERLAY -->
+      <div id="pause-overlay" class="overlay center-overlay hidden">
+        <div class="modal-panel">
+          <p class="eyebrow">OPERATION SUSPENDED</p>
+          <h2 class="panel-title">PAUSED</h2>
+          <div class="stack-actions">
+            <button type="button" id="btn-resume" class="btn-primary">RESUME</button>
+            <button type="button" id="btn-restart-pause" class="btn-secondary">RESTART MATCH</button>
+            <button type="button" id="btn-settings-pause" class="btn-secondary">SETTINGS</button>
+            <button type="button" id="btn-menu-pause" class="btn-ghost">MAIN MENU</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- GAME OVER DEBRIEF -->
+      <div id="gameover-overlay" class="overlay center-overlay hidden">
+        <div class="modal-panel debrief-panel">
+          <p class="eyebrow crimson">SIGNAL LOST · KIA</p>
+          <h2 class="panel-title">OVERRUN</h2>
+          <p id="go-record-badge" class="record-badge hidden">NEW HIGH SCORE</p>
+          <dl class="debrief-stats">
+            <div><dt>ROUND</dt><dd id="go-round">1</dd></div>
+            <div><dt>KILLS</dt><dd id="go-kills">0</dd></div>
+            <div><dt>HEADSHOTS</dt><dd id="go-headshots">0</dd></div>
+            <div><dt>ACCURACY</dt><dd id="go-accuracy">0%</dd></div>
+            <div><dt>SCORE</dt><dd id="go-score">0</dd></div>
+          </dl>
+          <div class="stack-actions row-actions">
+            <button type="button" id="btn-redeploy" class="btn-primary">REDEPLOY</button>
+            <button type="button" id="btn-go-menu" class="btn-secondary">MAIN MENU</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- NATIVE DIALOG: SETTINGS -->
+      <dialog id="settings-dialog" class="game-dialog" closedby="any" aria-labelledby="settings-title">
+        <div class="dialog-head">
+          <h1 id="settings-title">SETTINGS</h1>
+          <form method="dialog"><button type="submit" class="btn-close" aria-label="Close settings">×</button></form>
+        </div>
+        <div class="settings-grid">
+          <div class="field">
+            <label for="set-sens">Mouse Sensitivity <span id="val-sens" class="field-val">1.0</span></label>
+            <input type="range" id="set-sens" min="0.2" max="3.0" step="0.1" value="1.0" />
+          </div>
+          <div class="field">
+            <label for="set-fov">Field of View <span id="val-fov" class="field-val">76°</span></label>
+            <input type="range" id="set-fov" min="60" max="100" step="2" value="76" />
+          </div>
+          <div class="field">
+            <label for="set-master">Master Volume <span id="val-master" class="field-val">78%</span></label>
+            <input type="range" id="set-master" min="0" max="1" step="0.05" value="0.78" />
+          </div>
+          <div class="field">
+            <label for="set-sfx">SFX Volume <span id="val-sfx" class="field-val">85%</span></label>
+            <input type="range" id="set-sfx" min="0" max="1" step="0.05" value="0.85" />
+          </div>
+          <div class="field">
+            <label for="set-music">Ambience / Drone <span id="val-music" class="field-val">45%</span></label>
+            <input type="range" id="set-music" min="0" max="1" step="0.05" value="0.45" />
+          </div>
+          <div class="field">
+            <label for="set-amb">Environment Volume <span id="val-amb" class="field-val">55%</span></label>
+            <input type="range" id="set-amb" min="0" max="1" step="0.05" value="0.55" />
+          </div>
+          <div class="field">
+            <label for="set-ui">UI Feedback <span id="val-ui" class="field-val">65%</span></label>
+            <input type="range" id="set-ui" min="0" max="1" step="0.05" value="0.65" />
+          </div>
+          <div class="field">
+            <label for="set-gfx">Graphics Quality</label>
+            <select id="set-gfx">
+              <option value="high">High (Shadows + Dust)</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low (Max FPS)</option>
+            </select>
+          </div>
+          <div class="toggle-row">
+            <label><input type="checkbox" id="set-mute" /> Mute All Audio</label>
+            <label><input type="checkbox" id="set-invert" /> Invert Mouse Y</label>
+            <label><input type="checkbox" id="set-crosshair" checked /> Dynamic Crosshair</label>
+            <label><input type="checkbox" id="set-reduced" /> Reduced Motion</label>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <form method="dialog"><button type="submit" class="btn-primary">DONE</button></form>
+        </div>
+      </dialog>
+
+      <!-- NATIVE DIALOG: LEADERBOARD RECORDS -->
+      <dialog id="records-dialog" class="game-dialog" closedby="any" aria-labelledby="records-title">
+        <div class="dialog-head">
+          <h1 id="records-title">SURVIVAL RECORDS</h1>
+          <form method="dialog"><button type="submit" class="btn-close" aria-label="Close records">×</button></form>
+        </div>
+        <div id="records-body" class="records-body"></div>
+        <div class="dialog-foot">
+          <form method="dialog"><button type="submit" class="btn-secondary">CLOSE</button></form>
+        </div>
+      </dialog>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
