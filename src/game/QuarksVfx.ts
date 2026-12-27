@@ -135,8 +135,7 @@ export class QuarksVfx {
       ],
       shape: new PointEmitter(),
       material: this.sparkMat,
-      renderMode: RenderMode.StretchedBillBoard,
-      speedFactor: 0.08,
+      renderMode: RenderMode.BillBoard,
       behaviors: [
         new ApplyForce(new QVec3(0, -1, 0), new ConstantValue(8)),
         new ColorOverLife(
