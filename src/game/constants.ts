@@ -442,6 +442,36 @@ export function computeZombieSpeed(round: number, speedMult = 1.0): number {
   return Math.min(5.2, (3.25 + (round - 4) * 0.22) * speedMult);
 }
 
+/** Hounds completely bypass electrical arc barriers without damage or stun. */
+export function isZombieImmuneToTrap(archetype: import('./types').ZombieArchetype): boolean {
+  return archetype === 'hound';
+}
+
+export interface HoundCombatStats {
+  hp: number;
+  speed: number;
+  damage: number;
+  attackCooldown: number;
+  attackRange: number;
+  attackWindup: number;
+  chaseAccel: number;
+}
+
+/** Balanced high-threat stats for infected hounds (faster, deadlier, readable lunge). */
+export function computeHoundStats(round: number, diff: DifficultyConfig): HoundCombatStats {
+  const baseHp = computeZombieHealth(round, diff.healthMult);
+  const baseSpd = computeZombieSpeed(round, diff.speedMult);
+  return {
+    hp: Math.round(baseHp * 0.72),
+    speed: Math.min(7.4, baseSpd * 1.72),
+    damage: Math.max(32, Math.round(diff.damagePerHit * 1.28)),
+    attackCooldown: 0.68,
+    attackRange: 1.68,
+    attackWindup: 0.24,
+    chaseAccel: 11.5,
+  };
+}
+
 /** Permanent default atmosphere (formerly Round 5 fog) applied to every level. */
 export const DEFAULT_LEVEL_FOG_COLOR = 0x090f17;
 export const DEFAULT_LEVEL_FOG_MULT = 2.35;

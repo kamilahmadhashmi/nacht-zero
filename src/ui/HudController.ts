@@ -487,11 +487,12 @@ export class HudController {
     }
     if (s.grenades !== this.lastGrenades) {
       this.lastGrenades = s.grenades;
-      let html = '';
+      let html = '<span class="nade-key">[G]</span>';
       for (let i = 0; i < MAX_GRENADES; i++) {
         html += `<span class="nade-pip ${i < s.grenades ? 'filled' : ''}"></span>`;
       }
       this.el.grenades.innerHTML = html;
+      this.el.grenades.classList.toggle('empty', s.grenades <= 0);
     }
     const stamPct = Math.round(s.stamina * 100);
     if (stamPct !== this.lastStaminaPct) {

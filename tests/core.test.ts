@@ -8,9 +8,12 @@ import {
   computeZombieSpeed,
   DEFAULT_LEVEL_FOG_MULT,
   DEFAULT_SETTINGS,
+  DIFFICULTIES,
   FIFTH_ROUND_FOG_MULT,
+  computeHoundStats,
   getLevelFogDensity,
   isFifthRoundFog,
+  isZombieImmuneToTrap,
   PERKS,
   pickRandomBoxWeapon,
   WEAPONS,
@@ -304,6 +307,29 @@ describe('Constant Default Fog & 3x Fifth-Round Fog', () => {
     for (const r of [5, 10, 15, 20, 25]) {
       expect(isFifthRoundFog(r)).toBe(true);
       expect(getLevelFogDensity(base, r)).toBeCloseTo(expectedDefault * 3, 6);
+    }
+  });
+});
+
+describe('Hound Power, Trap Immunity & Unique Death Audio', () => {
+  it('grants electrical arc trap immunity exclusively to hounds', () => {
+    expect(isZombieImmuneToTrap('hound')).toBe(true);
+    for (const arch of ['walker', 'runner', 'crawler', 'brute', 'bloated'] as const) {
+      expect(isZombieImmuneToTrap(arch)).toBe(false);
+    }
+  });
+
+  it('scales hounds to be faster, deadlier, and more aggressive than regular zombies with readable windup', () => {
+    for (const diff of Object.values(DIFFICULTIES)) {
+      const h1 = computeHoundStats(1, diff);
+      const h5 = computeHoundStats(5, diff);
+      expect(h5.speed).toBeGreaterThan(computeZombieSpeed(5, diff.speedMult));
+      expect(h5.speed).toBeLessThanOrEqual(7.4);
+      expect(h5.damage).toBeGreaterThan(diff.damagePerHit);
+      expect(h5.attackCooldown).toBeLessThan(0.95);
+      expect(h5.attackRange).toBeGreaterThan(1.48);
+      expect(h5.attackWindup).toBeGreaterThan(0.15);
+      expect(h5.hp).toBeGreaterThan(h1.hp);
     }
   });
 });

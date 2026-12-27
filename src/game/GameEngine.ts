@@ -7,6 +7,7 @@ import { LightningSystem } from '../render/LightningSystem';
 import { TouchControls } from '../ui/TouchControls';
 import {
   BASE_PLAYER_HEALTH,
+  computeHoundStats,
   computeMaxActiveZombies,
   computeZombieHealth,
   computeZombiesInRound,
@@ -17,6 +18,7 @@ import {
   getLevelFogDensity,
   GRENADE_COST,
   isFifthRoundFog,
+  isZombieImmuneToTrap,
   JUG_PLAYER_HEALTH,
   MAX_GRENADES,
   MAX_MEDKITS,
@@ -80,6 +82,7 @@ interface ZombieEntity {
   hp: number;
   maxHp: number;
   speed: number;
+  curSpeed?: number;
   damage: number;
   state: 'approaching_window' | 'breaking_window' | 'vaulting' | 'chasing' | 'dying';
   windowRef: BuiltWindow | null;
@@ -88,6 +91,7 @@ interface ZombieEntity {
   animPhase: number;
   hitFlash: number;
   deathTimer: number;
+  deathSoundPlayed?: boolean;
   groanTimer: number;
   vaultProgress: number;
   vaultDuration: number;
@@ -293,6 +297,7 @@ export class GameEngine {
   private knifeCooldown = 0;
   private knifeSwingTimer = 0;
   private grenadeCooldown = 0;
+  private medkitCooldown = 0;
   private slideTimer = 0;
   private slideCooldown = 0;
   private slideDirX = 0;
@@ -922,7 +927,10 @@ export class GameEngine {
           z.state = 'dying';
           z.deathTimer = z.rig.isGlb ? 1.5 : 0.85;
           if (z.rig.isGlb) playZombieAnim(z.rig, 'death');
-          this.audio.playZombieDeath(z.archetype, { x: msg.x, y: msg.y + 1.2, z: msg.z });
+          if (!z.deathSoundPlayed) {
+            z.deathSoundPlayed = true;
+            this.audio.playZombieDeath(z.archetype, { x: msg.x, y: msg.y + 1.2, z: msg.z });
+          }
           this.particles.addBloodPool(msg.x, msg.z);
           this.tmpVec.set(msg.x, msg.y + (msg.headshot ? 1.5 : 1.0), msg.z);
           this.particles.burstGoreGibs(this.tmpVec, msg.headshot || msg.isKnife || z.archetype === 'brute');
@@ -1253,6 +1261,8 @@ export class GameEngine {
       headshots: this.headshots,
       health: this.health,
       maxHealth: this.maxHealth,
+      grenades: this.grenades,
+      medkits: this.medkits,
       activeZombies: this.countAliveZombies(),
       zombiesToSpawn: this.zombiesToSpawn,
       pos: { x: Number(this.px.toFixed(2)), z: Number(this.pz.toFixed(2)) },
@@ -2117,6 +2127,7 @@ export class GameEngine {
     if (this.knifeCooldown > 0) this.knifeCooldown -= dt;
     if (this.knifeSwingTimer > 0) this.knifeSwingTimer -= dt;
     if (this.grenadeCooldown > 0) this.grenadeCooldown -= dt;
+    if (this.medkitCooldown > 0) this.medkitCooldown -= dt;
 
     if (this.muzzleTimer > 0) {
       this.muzzleTimer -= dt;
@@ -2426,11 +2437,20 @@ export class GameEngine {
   }
 
   private useMedkit(): void {
-    if (this.phase !== 'playing') return;
-    if (this.medkits <= 0 || this.health >= this.maxHealth) {
+    if (this.phase !== 'playing' || this.downed || this.medkitCooldown > 0) return;
+    if (this.medkits <= 0) {
       this.audio.playErrorBuzz();
+      this.pushPopup('NO HEALTH KITS', 'warning', '#f87171');
+      this.medkitCooldown = 0.25;
       return;
     }
+    if (this.health >= this.maxHealth) {
+      this.audio.playErrorBuzz();
+      this.pushPopup('FULL HEALTH', 'warning', '#94a3b8');
+      this.medkitCooldown = 0.25;
+      return;
+    }
+    this.medkitCooldown = 0.45;
     this.medkits--;
     this.health = this.maxHealth;
     this.damageAlpha = 0;
@@ -2488,9 +2508,16 @@ export class GameEngine {
   }
 
   private throwGrenade(): void {
-    if (this.downed || this.grenades <= 0 || this.grenadeCooldown > 0 || this.phase !== 'playing') return;
+    if (this.downed || this.grenadeCooldown > 0 || this.phase !== 'playing') return;
+    if (this.grenades <= 0) {
+      this.audio.playErrorBuzz();
+      this.pushPopup('NO GRENADES', 'warning', '#f87171');
+      this.grenadeCooldown = 0.25;
+      return;
+    }
     this.grenades--;
     this.grenadeCooldown = 0.7;
+    this.emitHud(true);
 
     const { group: mesh, fuseSpark } = createRealisticGrenadeGroup();
     const fwd = this.tmpDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
@@ -2669,7 +2696,10 @@ export class GameEngine {
       z.state = 'dying';
       z.deathTimer = z.rig.isGlb ? 1.55 : 0.9;
       if (z.rig.isGlb) playZombieAnim(z.rig, 'death');
-      this.audio.playZombieDeath(z.archetype, { x: z.x, y: z.y + 1.2, z: z.z });
+      if (!z.deathSoundPlayed) {
+        z.deathSoundPlayed = true;
+        this.audio.playZombieDeath(z.archetype, { x: z.x, y: z.y + 1.2, z: z.z });
+      }
       if (!isRemoteKiller) {
         this.kills++;
         if (headshot) this.headshots++;
@@ -2837,7 +2867,7 @@ export class GameEngine {
       if (this.spawnTimer <= 0) {
         this.spawnZombie();
         this.zombiesToSpawn--;
-        this.spawnTimer = this.isHoundRound ? 1.35 : Math.max(0.45, 2.0 - this.round * 0.11);
+        this.spawnTimer = this.isHoundRound ? 1.15 : Math.max(0.45, 2.0 - this.round * 0.11);
       }
     }
 
@@ -2874,14 +2904,15 @@ export class GameEngine {
 
     const rig = createZombieRig(archetype, this.currentMapId);
     // Zombie GLB materials already inherit pre-warmed height-fog hooks from AssetLibrary!
+    const houndStats = archetype === 'hound' ? computeHoundStats(this.round, diff) : null;
     const baseHp = computeZombieHealth(this.round, diff.healthMult);
     const hp =
-      archetype === 'brute'
-        ? baseHp * 3.1
-        : archetype === 'bloated'
-          ? baseHp * 1.45
-          : archetype === 'hound'
-            ? baseHp * 0.55
+      houndStats
+        ? houndStats.hp
+        : archetype === 'brute'
+          ? baseHp * 3.1
+          : archetype === 'bloated'
+            ? baseHp * 1.45
             : archetype === 'crawler'
               ? baseHp * 0.8
               : archetype === 'runner'
@@ -2889,8 +2920,8 @@ export class GameEngine {
                 : baseHp;
     const baseSpd = computeZombieSpeed(this.round, diff.speedMult);
     const speed =
-      archetype === 'hound'
-        ? Math.min(6.4, baseSpd * 1.48)
+      houndStats
+        ? houndStats.speed
         : archetype === 'runner'
           ? Math.min(5.4, baseSpd * 1.38)
           : archetype === 'crawler'
@@ -2938,10 +2969,11 @@ export class GameEngine {
       hp,
       maxHp: hp,
       speed,
-      damage: archetype === 'brute' ? diff.damagePerHit * 1.35 : archetype === 'hound' ? Math.max(25, diff.damagePerHit * 0.7) : diff.damagePerHit,
+      curSpeed: houndStats ? speed * 0.55 : speed,
+      damage: houndStats ? houndStats.damage : archetype === 'brute' ? diff.damagePerHit * 1.35 : diff.damagePerHit,
       state: archetype === 'hound' ? 'chasing' : 'approaching_window',
       windowRef: archetype === 'hound' ? null : win,
-      attackTimer: 0.4,
+      attackTimer: houndStats ? houndStats.attackWindup : 0.4,
       boardTimer: 0.8,
       animPhase: Math.random() * Math.PI * 2,
       hitFlash: 0,
@@ -3064,8 +3096,9 @@ export class GameEngine {
         }
       }
 
-      // Electric Arc Trap kills zombies stepping through the doorway frame!
+      // Electric Arc Trap kills zombies stepping through the doorway frame (hounds are IMMUNE!)
       if (
+        !isZombieImmuneToTrap(z.archetype) &&
         this.builtMap.trap.active &&
         z.x >= trapBox.minX &&
         z.x <= trapBox.maxX &&
@@ -3181,14 +3214,17 @@ export class GameEngine {
         const tz = chaseTarget ? chaseTarget.z : this.pz;
         const isLocalTarget = !chaseTarget || chaseTarget.id === this.coop.localId;
         const distToPlayer = chaseTarget ? chaseTarget.dist : Math.hypot(this.px - z.x, this.pz - z.z);
+        const isHound = z.archetype === 'hound';
+        const houndCfg = isHound ? computeHoundStats(this.round, DIFFICULTIES[this.settings.difficulty]) : null;
         if (distToPlayer < 2.2 || !isLocalTarget) {
           targetDirX = (tx - z.x) / Math.max(0.01, distToPlayer);
           targetDirZ = (tz - z.z) / Math.max(0.01, distToPlayer);
         } else {
           const flow = this.pathfinder.getDirectionInto(z.x, z.z, this.tmpFlow);
           if (flow.reachable) {
-            // Subtle multi-lane flanking offset so hordes split around pillars & boxcars
-            const flankWeight = distToPlayer > 3.6 ? z.flankBias * 0.55 : 0;
+            // Subtle multi-lane flanking offset; hounds weave more aggressively while closing distance
+            const weave = isHound && distToPlayer > 3.0 ? Math.sin(this.worldTime * 3.8 + z.id * 1.7) * 0.26 : 0;
+            const flankWeight = distToPlayer > 3.6 ? z.flankBias * (isHound ? 0.85 : 0.55) + weave : weave;
             const fx = flow.dx - flow.dz * flankWeight;
             const fz = flow.dz + flow.dx * flankWeight;
             const fLen = Math.hypot(fx, fz) || 1;
@@ -3202,10 +3238,11 @@ export class GameEngine {
 
         // Melee attack when close (and NOT separated by a locked door!)
         const doorBlocked = this.isBlockedByClosedDoor(tx, tz, z.x, z.z);
-        if (chaseTarget && !doorBlocked && distToPlayer < (z.archetype === 'brute' ? 1.8 : 1.48)) {
+        const atkRange = houndCfg ? houndCfg.attackRange : z.archetype === 'brute' ? 1.8 : 1.48;
+        if (chaseTarget && !doorBlocked && distToPlayer < atkRange) {
           z.attackTimer -= dt;
           if (z.attackTimer <= 0) {
-            z.attackTimer = 0.95;
+            z.attackTimer = houndCfg ? houndCfg.attackCooldown : 0.95;
             this.audio.playZombieAttack(z.archetype, { x: z.x, y: z.y + 1.4, z: z.z });
             if (isLocalTarget) {
               this.applyDamageToPlayer(z.damage);
@@ -3214,7 +3251,8 @@ export class GameEngine {
             }
           }
         } else {
-          z.attackTimer = Math.max(0.2, z.attackTimer - dt * 0.5);
+          const minWindup = houndCfg ? houndCfg.attackWindup : 0.2;
+          z.attackTimer = Math.max(minWindup, z.attackTimer - dt * 0.5);
         }
       }
 
@@ -3245,10 +3283,18 @@ export class GameEngine {
       z.knockVZ *= Math.max(0, 1 - dt * 8);
 
       if (targetDirX !== 0 || targetDirZ !== 0) {
-        const mx = targetDirX * z.speed + sepX + z.knockVX;
-        const mz = targetDirZ * z.speed + sepZ + z.knockVZ;
+        // Predatory chase acceleration for hounds (snaps up to full sprint as they hunt!)
+        const targetSpd =
+          z.archetype === 'hound' && z.state === 'chasing' && Math.hypot(this.px - z.x, this.pz - z.z) < 10
+            ? z.speed * 1.06
+            : z.speed;
+        const accelRate = z.archetype === 'hound' ? 11.5 : 18;
+        z.curSpeed = THREE.MathUtils.lerp(z.curSpeed ?? z.speed, targetSpd, Math.min(1, dt * accelRate));
+        const effSpeed = z.curSpeed;
+        const mx = targetDirX * effSpeed + sepX + z.knockVX;
+        const mz = targetDirZ * effSpeed + sepZ + z.knockVZ;
         const mLen = Math.hypot(mx, mz);
-        const step = Math.min(z.speed, mLen) * dt;
+        const step = Math.min(effSpeed, mLen) * dt;
         const nx = z.x + (mx / Math.max(0.001, mLen)) * step;
         const nz = z.z + (mz / Math.max(0.001, mLen)) * step;
 
@@ -4035,23 +4081,27 @@ export class GameEngine {
       }
     }
 
-    if (e.code === 'KeyR') this.triggerReload();
-    else if (e.code === 'KeyE') this.pendingInteractAction?.();
-    else if (e.code === 'KeyF' || e.code === 'KeyV') this.performKnife();
-    else if (e.code === 'KeyG') this.throwGrenade();
-    else if (e.code === 'KeyH') this.useMedkit();
-    else if (e.code === 'Digit1' && this.inventory.length > 0 && this.activeSlot !== 0) {
-      this.activeSlot = 0;
-      this.equipViewModel();
-      if (this.activeWeapon) this.audio.playWeaponSwitch(this.activeWeapon.defId);
-    } else if (e.code === 'Digit2' && this.inventory.length > 1 && this.activeSlot !== 1) {
-      this.activeSlot = 1;
-      this.equipViewModel();
-      if (this.activeWeapon) this.audio.playWeaponSwitch(this.activeWeapon.defId);
-    } else if (e.code === 'KeyQ' && this.inventory.length > 1) {
-      this.activeSlot = this.activeSlot === 0 ? 1 : 0;
-      this.equipViewModel();
-      if (this.activeWeapon) this.audio.playWeaponSwitch(this.activeWeapon.defId);
+    if (isTypingInField) return;
+
+    if (!e.repeat) {
+      if (e.code === 'KeyR') this.triggerReload();
+      else if (e.code === 'KeyE') this.pendingInteractAction?.();
+      else if (e.code === 'KeyF' || e.code === 'KeyV') this.performKnife();
+      else if (e.code === 'KeyG') this.throwGrenade();
+      else if (e.code === 'KeyH') this.useMedkit();
+      else if (e.code === 'Digit1' && this.inventory.length > 0 && this.activeSlot !== 0) {
+        this.activeSlot = 0;
+        this.equipViewModel();
+        if (this.activeWeapon) this.audio.playWeaponSwitch(this.activeWeapon.defId);
+      } else if (e.code === 'Digit2' && this.inventory.length > 1 && this.activeSlot !== 1) {
+        this.activeSlot = 1;
+        this.equipViewModel();
+        if (this.activeWeapon) this.audio.playWeaponSwitch(this.activeWeapon.defId);
+      } else if (e.code === 'KeyQ' && this.inventory.length > 1) {
+        this.activeSlot = this.activeSlot === 0 ? 1 : 0;
+        this.equipViewModel();
+        if (this.activeWeapon) this.audio.playWeaponSwitch(this.activeWeapon.defId);
+      }
     }
   };
 

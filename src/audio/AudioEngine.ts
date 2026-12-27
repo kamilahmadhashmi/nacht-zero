@@ -69,7 +69,7 @@ const SAMPLE_POOLS = {
     hound: {
       groan: ['./audio/zombies/hound_bark_1.ogg', './audio/zombies/hound_bark_2.ogg'],
       hurt: ['./audio/zombies/hound_bark_2.ogg'],
-      death: ['./audio/zombies/runner_death.ogg'],
+      death: ['./audio/zombies/hound_death_1.ogg', './audio/zombies/hound_death_2.ogg'],
     },
   },
   ambEvents: [
@@ -1070,21 +1070,28 @@ export class AudioEngine {
   }
 
   public playZombieDeath(archetype: ZombieArchetype, pos: { x: number; y: number; z: number }): void {
-    if (!this.canPlay(`zDeath_${archetype}`, 140)) return;
+    const isHound = archetype === 'hound';
+    if (!this.canPlay(`zDeath_${archetype}`, isHound ? 220 : 140)) return;
     const bank = SAMPLE_POOLS.zombie[archetype] ?? SAMPLE_POOLS.zombie.walker;
     this.playBuffer(this.pickUrl(`z_${archetype}_d`, bank.death), {
-      gain: archetype === 'brute' ? 0.48 : 0.34,
-      rate: (archetype === 'brute' ? 0.78 : 1.0) + (Math.random() - 0.5) * 0.12,
+      gain: archetype === 'brute' ? 0.48 : isHound ? 0.44 : 0.34,
+      rate: (archetype === 'brute' ? 0.78 : isHound ? 0.98 : 1.0) + (Math.random() - 0.5) * 0.12,
       pos,
-      refDist: 5,
-      maxDist: 28,
+      refDist: isHound ? 5.5 : 5,
+      maxDist: isHound ? 32 : 28,
       isZombie: true,
     });
     // Heavy body thud delayed slightly to match collapse!
     window.setTimeout(() => {
       if (this.disposed) return;
-      this.playBuffer('./audio/foley/land_dirt.ogg', { gain: archetype === 'brute' ? 0.36 : 0.18, rate: 0.78, pos, refDist: 4, maxDist: 20 });
-    }, archetype === 'brute' ? 520 : 380);
+      this.playBuffer('./audio/foley/land_dirt.ogg', {
+        gain: archetype === 'brute' ? 0.36 : isHound ? 0.16 : 0.18,
+        rate: isHound ? 0.92 : 0.78,
+        pos,
+        refDist: 4,
+        maxDist: 20,
+      });
+    }, archetype === 'brute' ? 520 : isHound ? 260 : 380);
   }
 
   public playZombieAttack(archetype: ZombieArchetype, pos: { x: number; y: number; z: number }): void {
