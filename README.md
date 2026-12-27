@@ -6,14 +6,15 @@
 
 **Hold the line. They do not stop.**
 
-A gritty, browser-based 3D first-person zombie survival game built independently in **TypeScript**, **Three.js**, **Vite**, and **Web Audio API** — featuring **13 animated horror models**, **all 7 ballistic guns upgraded to realistic PBR models (incl. PKP Pecheneg LMG & drum-mag auto)**, **`N8AO` contact shadows**, **`three-good-godrays` volumetric moonlight**, **`three.quarks` GPU particles + `DecalGeometry` splatters**, **`Rapier` WASM rigid-body physics**, **serverless `PeerJS` 2–4 player WebRTC co-op**, **`meshoptimizer` GLB compression (`-42%`!)**, and **100 real spatial audio recordings**.
+A gritty, browser-based 3D first-person zombie survival game built independently in **TypeScript**, **Three.js**, **Vite**, and **Web Audio API** — featuring **13 animated horror models**, a **rigged CC0 modern military operator co-op avatar (`player_operator.glb`, 705 KB meshopt+WebP)**, **all 7 ballistic guns upgraded to realistic PBR models (incl. PKP Pecheneg LMG & drum-mag auto)**, **`N8AO` contact shadows**, **`three-good-godrays` volumetric moonlight**, **`three.quarks` GPU particles + `DecalGeometry` splatters**, **`Rapier` WASM rigid-body physics**, **zero-setup MQTT-over-WSS 2–4 player cross-network co-op**, **`meshoptimizer` GLB compression**, and **100 real spatial audio recordings**.
 
 <p>
-  <a href="https://kamilahmadhashmi.github.io/nacht-zero/"><img src="https://img.shields.io/badge/PLAY_LIVE-GITHUB_PAGES-b91c1c?style=for-the-badge&logo=githubpages&logoColor=white" alt="Play Live" /></a>
+  <a href="https://nacht-zero.vercel.app/"><img src="https://img.shields.io/badge/PLAY_LIVE-VERCEL-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Play Live on Vercel" /></a>
+  <a href="https://kamilahmadhashmi.github.io/nacht-zero/"><img src="https://img.shields.io/badge/PLAY_LIVE-GITHUB_PAGES-b91c1c?style=for-the-badge&logo=githubpages&logoColor=white" alt="Play Live on GitHub Pages" /></a>
   <img src="https://img.shields.io/badge/Three.js-0.172-18181b?style=for-the-badge&logo=threedotjs&logoColor=white" alt="Three.js" />
   <img src="https://img.shields.io/badge/TypeScript-5.7-1f2937?style=for-the-badge&logo=typescript&logoColor=38bdf8" alt="TypeScript" />
   <img src="https://img.shields.io/badge/Vite-6.x-1f2937?style=for-the-badge&logo=vite&logoColor=f59e0b" alt="Vite" />
-  <img src="https://img.shields.io/badge/Vitest-15%2F15_PASS-14532d?style=for-the-badge&logo=vitest&logoColor=4ade80" alt="Tests Passing" />
+  <img src="https://img.shields.io/badge/Vitest-21%2F21_PASS-14532d?style=for-the-badge&logo=vitest&logoColor=4ade80" alt="Tests Passing" />
 </p>
 
 **Created by [Kamil Ahmad Hashmi](https://github.com/kamilahmadhashmi)**
@@ -114,7 +115,7 @@ nacht-zero/
 ├── index.html                    # Critical dark CSS, SVG horror filters, HUD & dialogs
 ├── public/
 │   ├── audio/                    # 100 CC0 / CC BY 4.0 spatial OGG recordings (5.1 MB)
-│   └── models/                   # 13 zombie/stalker GLBs + 7 sculpted weapon GLBs
+│   └── models/                   # 13 zombie/stalker GLBs + 1 military operator GLB + 7 weapon GLBs
 ├── src/
 │   ├── audio/                    # 5-bus HRTF spatial engine & 9 weapon audio profiles
 │   ├── game/                     # GameEngine, AssetLibrary, ArmTextures, WeaponModels,
@@ -148,6 +149,7 @@ Every push to `main` runs `typecheck → test → build` and auto-deploys to **G
 
 
 ### Third-Party CC0 / CC BY 4.0 Assets & Open-Source Libraries
+- **Co-op Military Survivor Character Model (CC0 Public Domain):** `"Modern Infantry Soldier (Rigged)"` (`player_operator.glb`) by **Grab3D** ([grab3d.com](https://grab3d.com/dl/soldier-rigged/soldier-rigged.glb)), **CC0 1.0 Public Domain** — simplified (`22,314 tris`, `1` mesh / `1` draw call) & compressed via `@gltf-transform/cli` (`EXT_meshopt_compression` + WebP 1024px PBR textures, `13.57 MB → 705 KB`), paired with procedural two-handed tactical rifle/sidearm aiming overlay and mocap `walk`/`run` locomotion.
 - **Zombie Characters, Blind Stalker & Animations (CC BY 4.0):** `"Zombie Soldier"`, `"Zombie Walker"`, `"Zombie Runner"`, `"Zombie Crawler"`, `"Zombie Brute"`, `"Zombie Bloated"`, `"Zombie Rotten"`, `"Zombie Nurse"`, `"Zombie Woman"`, `"Zombie Worker"`, `"Zombie Prisoner"`, `"Zombie Office Worker"`, and `"Blind Stalker"` by **vinish.dev** ([zombies](https://vinish.dev/free-3d-models/zombies), [monsters](https://vinish.dev/free-3d-models/monsters)), CC BY 4.0 — decimated to ~13k–17k tris via `@gltf-transform/cli`.
 - **Weapon 3D Models (CC0 & CC BY 4.0, packaged via [zees-games/fc-weapons](https://github.com/zees-games/fc-weapons) & simplified via `@gltf-transform/cli`):**
   - `pistol_2.glb` (Service Pistol) & `rifle_2.glb` (Bolt-Action Rifle) — **Mateusz Sadek** (Poly Haven, **CC0 1.0**).
@@ -161,6 +163,6 @@ Every push to `main` runs `typecheck → test → build` and auto-deploys to **G
 - **Audio — Weapons & Explosions (CC0 1.0):** Curated CC0 recordings via [Deases/GunLib](https://github.com/Deases/GunLib) (Freesound CC0 authors: `elliotlp`, `qubodup`, `LeMudCrab`, `lumikon`, `serøutōnin--deprivəd`, `GFL7`, `IdkMrGarcia`, `MultiMax2121`, `Themiwa100`, `Jaszunio15`, `waxsocks`; `remington_shot.ogg` explicitly excluded due to CC BY-NC 4.0), [PanderMusubi/sound-effects-library-weapons](https://github.com/PanderMusubi/sound-effects-library-weapons) (`ppsh_P_22P.ogg`, CC0 1.0), and [Robj1925/free-sfx-library](https://github.com/Robj1925/free-sfx-library) (`lavender-cc0-sounds/25-CC0-bang-sfx` & `redeclipse-ambience/water_drops.ogg`, CC0 1.0).
 - **Fonts (SIL OFL 1.1 / Apache 2.0):** `Rubik Dirt`, `Staatliches`, `Special Elite`, `Oswald`, `Barlow Condensed`, `JetBrains Mono` via Google Fonts.
 - **Title Screen Design References:** Studied layout/atmosphere techniques from [rishipr/der-koloss-ce](https://github.com/rishipr/der-koloss-ce), [SBUplakankus/world-at-war-ui-toolkit](https://github.com/SBUplakankus/world-at-war-ui-toolkit), and [nzp-team/nzportable](https://github.com/nzp-team/nzportable).
-- **Runtime Libraries:** `three` (MIT), `postprocessing` (Zlib), `n8ao` (CC0), `three-good-godrays` (MIT), `three.quarks` (MIT), `@dimforge/rapier3d-compat` (Apache-2.0), `peerjs` (MIT), `meshoptimizer` (MIT), `three-mesh-bvh` (MIT), `yuka` (MIT), `nipplejs` (MIT).
+- **Runtime Libraries:** `three` (MIT), `postprocessing` (Zlib), `n8ao` (CC0), `three-good-godrays` (MIT), `three.quarks` (MIT), `@dimforge/rapier3d-compat` (Apache-2.0), `resonance-audio` (Apache-2.0), `meshoptimizer` (MIT), `three-mesh-bvh` (MIT), `yuka` (MIT), `nipplejs` (MIT), plus a zero-dependency MQTT 3.1.1-over-WSS relay client (`src/net/MqttWsRelay.ts`).
 
 *Verification note on live reference access:* During development, automated live browser navigation to `https://nzp.gay/` encountered a network `net::ERR_CONNECTION_RESET` in this environment. Public documentation of Nazi Zombies: Portable's survival mechanics (points economy, perks, Mystery Box, Pack-a-Punch, power-ups, barricades, and waypointing) informed the independent design.

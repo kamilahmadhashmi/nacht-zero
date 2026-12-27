@@ -118,6 +118,44 @@ interface PowerUpEntity {
   phase: number;
 }
 
+const _opA = new THREE.Vector3();
+const _opB = new THREE.Vector3();
+const _opDir = new THREE.Vector3();
+const _opTgt = new THREE.Vector3();
+const _opQuatW = new THREE.Quaternion();
+const _opQuatP = new THREE.Quaternion();
+const _opDelta = new THREE.Quaternion();
+const _opHandPos = new THREE.Vector3();
+
+function aimOperatorBone(
+  group: THREE.Object3D,
+  bone: THREE.Object3D | null,
+  child: THREE.Object3D | null,
+  tx: number,
+  ty: number,
+  tz: number,
+  blend = 1
+): void {
+  if (!bone || !child || !bone.parent) return;
+  bone.getWorldPosition(_opA);
+  child.getWorldPosition(_opB);
+  _opDir.subVectors(_opB, _opA);
+  if (_opDir.lengthSq() < 1e-6) return;
+  _opDir.normalize();
+
+  group.getWorldQuaternion(_opQuatW);
+  _opTgt.set(tx, ty, tz).normalize().applyQuaternion(_opQuatW);
+
+  _opDelta.setFromUnitVectors(_opDir, _opTgt);
+  bone.getWorldQuaternion(_opQuatW);
+  _opQuatW.premultiply(_opDelta);
+  bone.parent.getWorldQuaternion(_opQuatP);
+  _opQuatP.invert().multiply(_opQuatW);
+  if (blend >= 0.999) bone.quaternion.copy(_opQuatP);
+  else bone.quaternion.slerp(_opQuatP, blend);
+  bone.updateMatrixWorld(true);
+}
+
 interface RemoteAvatarEntry {
   group: THREE.Group;
   tagMat: THREE.MeshBasicMaterial;
@@ -129,6 +167,15 @@ interface RemoteAvatarEntry {
   weaponId: WeaponId;
   state: PlayerLifeState;
   lastSeen: number;
+  isOperatorGlb: boolean;
+  bodyRoot?: THREE.Object3D;
+  bones?: import('./AssetLibrary').OperatorBones;
+  mixer?: THREE.AnimationMixer;
+  walkAction?: THREE.AnimationAction;
+  runAction?: THREE.AnimationAction;
+  activeLocomotion?: 'idle' | 'walk' | 'run';
+  weaponMount?: THREE.Group;
+  currentWeaponId?: WeaponId;
 }
 
 interface GrenadeEntity {
@@ -491,50 +538,107 @@ export class GameEngine {
   }
 
   private disposeRemoteAvatar(av: RemoteAvatarEntry): void {
+    if (av.mixer) {
+      av.mixer.stopAllAction();
+      if (av.bodyRoot) av.mixer.uncacheRoot(av.bodyRoot);
+    }
     this.scene.remove(av.group);
     av.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-        else obj.material.dispose();
+        if (!av.isOperatorGlb || obj.parent === av.group) {
+          obj.geometry.dispose();
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+          else obj.material.dispose();
+        }
       }
     });
   }
 
   private getOrCreateRemoteAvatar(id: string): RemoteAvatarEntry {
     let entry = this.remoteAvatars.get(id);
-    if (entry) return entry;
+    if (entry) {
+      // Upgrade fallback placeholder to full CC0 rigged military operator once AssetLibrary finishes loading
+      if (!entry.isOperatorGlb && assetLibrary.ready) {
+        const prev = {
+          targetX: entry.targetX,
+          targetY: entry.targetY,
+          targetZ: entry.targetZ,
+          targetYaw: entry.targetYaw,
+          hp: entry.hp,
+          weaponId: entry.weaponId,
+          state: entry.state,
+          lastSeen: entry.lastSeen,
+        };
+        this.disposeRemoteAvatar(entry);
+        this.remoteAvatars.delete(id);
+        entry = this.getOrCreateRemoteAvatar(id);
+        Object.assign(entry, prev);
+      }
+      return entry;
+    }
+
     const g = new THREE.Group();
-    const torso = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.28, 0.72, 6, 10),
-      new THREE.MeshStandardMaterial({ color: 0x45523b, roughness: 0.85, metalness: 0.08 })
-    );
-    torso.position.y = 0.82;
-    g.add(torso);
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.2, 10, 10),
-      new THREE.MeshStandardMaterial({ color: 0xc29376, roughness: 0.8 })
-    );
-    head.position.y = 1.54;
-    g.add(head);
-    const helm = new THREE.Mesh(
-      new THREE.SphereGeometry(0.23, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
-      new THREE.MeshStandardMaterial({ color: 0x262d22, roughness: 0.65, metalness: 0.35 })
-    );
-    helm.position.y = 1.56;
-    g.add(helm);
-    const gun = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 0.1, 0.65),
-      new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.35, metalness: 0.8 })
-    );
-    gun.position.set(0.24, 1.15, -0.34);
-    g.add(gun);
-    // Friendly emerald diamond marker above helmet (pulses amber when downed!)
+    const op = assetLibrary.cloneOperator();
+    let mixer: THREE.AnimationMixer | undefined;
+    let walkAction: THREE.AnimationAction | undefined;
+    let runAction: THREE.AnimationAction | undefined;
+    let bodyRoot: THREE.Object3D | undefined;
+    let bones: import('./AssetLibrary').OperatorBones | undefined;
+    let weaponMount: THREE.Group | undefined;
+
+    if (op) {
+      bodyRoot = op.root;
+      bones = op.bones;
+      g.add(op.root);
+      const inner = op.root.children[0] ?? op.root;
+      mixer = new THREE.AnimationMixer(inner);
+      const walkClip = op.clips.find((c) => c.name === 'walk');
+      const runClip = op.clips.find((c) => c.name === 'run');
+      if (walkClip) {
+        walkAction = mixer.clipAction(walkClip);
+        walkAction.play();
+        walkAction.setEffectiveWeight(0);
+      }
+      if (runClip) {
+        runAction = mixer.clipAction(runClip);
+        runAction.play();
+        runAction.setEffectiveWeight(0);
+      }
+      weaponMount = new THREE.Group();
+      weaponMount.position.set(0.18, 1.24, -0.34);
+      g.add(weaponMount);
+    } else {
+      // Compact tactical fallback used only during initial GLB download
+      const torso = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.28, 0.72, 6, 10),
+        new THREE.MeshStandardMaterial({ color: 0x3b4634, roughness: 0.85, metalness: 0.08 })
+      );
+      torso.position.y = 0.82;
+      g.add(torso);
+      const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.2, 10, 10),
+        new THREE.MeshStandardMaterial({ color: 0xc29376, roughness: 0.8 })
+      );
+      head.position.y = 1.54;
+      g.add(head);
+      const helm = new THREE.Mesh(
+        new THREE.SphereGeometry(0.23, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
+        new THREE.MeshStandardMaterial({ color: 0x262d22, roughness: 0.65, metalness: 0.35 })
+      );
+      helm.position.y = 1.56;
+      g.add(helm);
+      weaponMount = new THREE.Group();
+      weaponMount.position.set(0.24, 1.15, -0.34);
+      g.add(weaponMount);
+    }
+
+    // Friendly emerald diamond marker above helmet (pulses amber/red when downed!)
     const tagMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
-    const tag = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), tagMat);
-    tag.position.y = 2.02;
+    const tag = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), tagMat);
+    tag.position.y = 2.12;
     g.add(tag);
     this.scene.add(g);
+
     entry = {
       group: g,
       tagMat,
@@ -546,6 +650,14 @@ export class GameEngine {
       weaponId: 'ironhand',
       state: 'alive',
       lastSeen: performance.now(),
+      isOperatorGlb: Boolean(op),
+      bodyRoot,
+      bones,
+      mixer,
+      walkAction,
+      runAction,
+      activeLocomotion: 'idle',
+      weaponMount,
     };
     this.remoteAvatars.set(id, entry);
     return entry;
@@ -1020,12 +1132,101 @@ export class GameEngine {
       }
     }
 
+  }
+
+  private updateRemoteAvatars(dt: number): void {
+    if (this.remoteAvatars.size === 0) return;
+
     const lerpK = Math.min(1, dt * 14);
     for (const av of this.remoteAvatars.values()) {
-      av.group.position.x = THREE.MathUtils.lerp(av.group.position.x, av.targetX, lerpK);
-      av.group.position.y = THREE.MathUtils.lerp(av.group.position.y, av.targetY - (av.state === 'downed' ? 0.55 : 0), lerpK);
-      av.group.position.z = THREE.MathUtils.lerp(av.group.position.z, av.targetZ, lerpK);
+      const prevX = av.group.position.x;
+      const prevZ = av.group.position.z;
+      av.group.position.x = THREE.MathUtils.lerp(prevX, av.targetX, lerpK);
+      const targetY = av.targetY - (av.state === 'downed' ? 0.58 : av.state === 'dead' ? 0.95 : 0);
+      av.group.position.y = THREE.MathUtils.lerp(av.group.position.y, targetY, lerpK);
+      av.group.position.z = THREE.MathUtils.lerp(prevZ, av.targetZ, lerpK);
       av.group.rotation.y = av.targetYaw;
+      av.group.updateMatrixWorld(true);
+
+      // Sync teammate's visible held weapon model (skip duplicate FP floating arms!)
+      if (av.weaponMount && av.currentWeaponId !== av.weaponId) {
+        av.currentWeaponId = av.weaponId;
+        while (av.weaponMount.children.length > 0) av.weaponMount.remove(av.weaponMount.children[0]);
+        const built = buildWeaponModel(av.weaponId, false, this.texFactory.papCamoTex, true, this.texFactory.glowSpriteTex);
+        built.root.scale.setScalar(0.86);
+        av.weaponMount.add(built.root);
+      }
+
+      // Smooth velocity-driven locomotion animation + tactical weapon-ready upper-body pose
+      if (av.mixer) {
+        const horizSpeed = dt > 0.0001 ? Math.hypot(av.group.position.x - prevX, av.group.position.z - prevZ) / dt : 0;
+        if (av.state === 'downed' || av.state === 'dead') {
+          av.walkAction?.setEffectiveWeight(0);
+          av.runAction?.setEffectiveWeight(0);
+          if (av.bodyRoot) {
+            av.bodyRoot.rotation.x = THREE.MathUtils.lerp(av.bodyRoot.rotation.x, -1.18, lerpK);
+          }
+          if (av.weaponMount) av.weaponMount.visible = false;
+        } else {
+          if (av.weaponMount) av.weaponMount.visible = true;
+          if (av.bodyRoot) {
+            av.bodyRoot.rotation.x = THREE.MathUtils.lerp(av.bodyRoot.rotation.x, 0, lerpK);
+          }
+          const mode: 'idle' | 'walk' | 'run' = horizSpeed > 4.2 ? 'run' : horizSpeed > 0.35 ? 'walk' : 'idle';
+          av.activeLocomotion = mode;
+          if (av.walkAction && av.runAction) {
+            const wTarget = mode === 'walk' ? 1 : 0;
+            const rTarget = mode === 'run' ? 1 : 0;
+            av.walkAction.setEffectiveWeight(THREE.MathUtils.lerp(av.walkAction.getEffectiveWeight(), wTarget, Math.min(1, dt * 8)));
+            av.runAction.setEffectiveWeight(THREE.MathUtils.lerp(av.runAction.getEffectiveWeight(), rTarget, Math.min(1, dt * 8)));
+            av.walkAction.timeScale = Math.max(0.75, Math.min(1.35, horizSpeed / 2.9));
+            av.runAction.timeScale = Math.max(0.85, Math.min(1.4, horizSpeed / 5.2));
+          }
+          av.mixer.update(dt);
+
+          if (av.bones) {
+            const b = av.bones;
+            const breath = Math.sin(this.worldTime * 2.1) * 0.028;
+            const isPistol = av.weaponId === 'ironhand';
+            const walkBlend = av.walkAction?.getEffectiveWeight() ?? 0;
+            const runBlend = av.runAction?.getEffectiveWeight() ?? 0;
+            const idleBlend = Math.max(0, 1 - Math.min(1, walkBlend + runBlend));
+
+            // Keep idle legs in a grounded combat stance (never frozen stiff!)
+            if (idleBlend > 0.01) {
+              aimOperatorBone(av.group, b.leftUpLeg, b.leftLeg, -0.10, -0.98, -0.14, idleBlend);
+              aimOperatorBone(av.group, b.rightUpLeg, b.rightLeg, 0.11, -0.98, 0.12, idleBlend);
+            }
+            if (b.spine02) {
+              b.spine02.rotation.x += breath * idleBlend * 0.7;
+            }
+            // Tactical two-handed ready stance overlaid smoothly on upper arms & forearms
+            if (isPistol) {
+              aimOperatorBone(av.group, b.rightArm, b.rightForeArm, 0.06, -0.42 + breath * 0.5, -0.90, 1);
+              aimOperatorBone(av.group, b.rightForeArm, b.rightHand, -0.10, 0.22 + breath, -0.97, 1);
+              aimOperatorBone(av.group, b.leftArm, b.leftForeArm, 0.20, -0.50 + breath * 0.4, -0.84, 1);
+              aimOperatorBone(av.group, b.leftForeArm, b.leftHand, 0.56, 0.26 + breath, -0.78, 1);
+            } else {
+              aimOperatorBone(av.group, b.rightArm, b.rightForeArm, 0.16, -0.74 + breath * 0.4, -0.65, 1);
+              aimOperatorBone(av.group, b.rightForeArm, b.rightHand, -0.22, 0.30 + breath, -0.93, 1);
+              aimOperatorBone(av.group, b.leftArm, b.leftForeArm, 0.12, -0.68 + breath * 0.4, -0.72, 1);
+              aimOperatorBone(av.group, b.leftForeArm, b.leftHand, 0.60, 0.26 + breath, -0.76, 1);
+            }
+
+            if (av.weaponMount && b.rightHand) {
+              b.rightHand.getWorldPosition(_opHandPos);
+              av.group.worldToLocal(_opHandPos);
+              av.weaponMount.position.set(
+                _opHandPos.x + (isPistol ? 0.0 : -0.015),
+                _opHandPos.y + (isPistol ? 0.035 : 0.045),
+                _opHandPos.z + (isPistol ? -0.10 : -0.16)
+              );
+              av.weaponMount.rotation.set(0, 0, 0);
+            }
+          }
+        }
+      }
+
       if (av.state === 'downed') {
         av.tagMat.color.setHex(Math.sin(this.worldTime * 8) > 0 ? 0xf59e0b : 0xef4444);
       } else {
@@ -1581,6 +1782,7 @@ export class GameEngine {
       this.updateGrenades(dt);
       this.physics.step(dt);
       this.updateCoop(dt);
+      this.updateRemoteAvatars(dt);
       this.particles.update(dt);
       this.updateTimersAndFeedback(dt);
     }

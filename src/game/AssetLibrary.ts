@@ -19,16 +19,42 @@ export interface LoadedWeaponAsset {
   muzzleY: number;
 }
 
+export interface OperatorBones {
+  spine02: THREE.Object3D | null;
+  spine: THREE.Object3D | null;
+  head: THREE.Object3D | null;
+  rightArm: THREE.Object3D | null;
+  rightForeArm: THREE.Object3D | null;
+  rightHand: THREE.Object3D | null;
+  leftArm: THREE.Object3D | null;
+  leftForeArm: THREE.Object3D | null;
+  leftHand: THREE.Object3D | null;
+  leftUpLeg: THREE.Object3D | null;
+  leftLeg: THREE.Object3D | null;
+  rightUpLeg: THREE.Object3D | null;
+  rightLeg: THREE.Object3D | null;
+}
+
+export interface LoadedOperatorAsset {
+  root: THREE.Object3D;
+  clips: THREE.AnimationClip[];
+  rightHand: THREE.Object3D | null;
+  bones: OperatorBones;
+  height: number;
+}
+
 /**
  * Loads, caches, and auto-normalizes CC0 / CC-BY-4.0 3D `.glb` models:
- * - 6 gritty horror rigged & animated zombies from vinish.dev (CC BY 4.0)
- * - 6 sculpted Public Domain firearm models from Poly Pizza (CC0)
- * Uses `SkeletonUtils.clone()` so every zombie owns an independent AnimationMixer + Jaw bone.
+ * - 13 gritty horror rigged & animated zombies from vinish.dev (CC BY 4.0)
+ * - 1 realistic rigged male tactical operator from Grab3D (CC0 Public Domain)
+ * - 7 sculpted Public Domain / CC-BY firearm models
+ * Uses `SkeletonUtils.clone()` so every character owns an independent AnimationMixer.
  */
 export class AssetLibrary {
   private readonly loader = new GLTFLoader();
   private readonly zombieAssets = new Map<string, LoadedZombieAsset>();
   private readonly weaponAssets = new Map<string, THREE.Object3D>();
+  private operatorAsset: LoadedZombieAsset | null = null;
   private readonly papMatCache = new Map<number, THREE.MeshStandardMaterial>();
   private readonly warmQueue: THREE.Object3D[] = [];
   private loadPromise: Promise<void> | null = null;
@@ -81,7 +107,8 @@ export class AssetLibrary {
     if (this.loadPromise) return this.loadPromise;
     this.loader.setMeshoptDecoder(MeshoptDecoder);
 
-    const entries: { key: string; url: string; kind: 'zombie' | 'weapon'; targetSize: number }[] = [
+    const entries: { key: string; url: string; kind: 'zombie' | 'weapon' | 'operator'; targetSize: number }[] = [
+      { key: 'operator', url: './models/player_operator.glb', kind: 'operator', targetSize: 1.86 },
       { key: 'soldier', url: './models/zombie_soldier.glb', kind: 'zombie', targetSize: 1.88 },
       { key: 'walker', url: './models/zombie_walker.glb', kind: 'zombie', targetSize: 1.85 },
       { key: 'runner', url: './models/zombie_runner.glb', kind: 'zombie', targetSize: 1.8 },
@@ -111,6 +138,8 @@ export class AssetLibrary {
           const gltf = await this.loadGlb(e.url);
           if (e.kind === 'zombie') {
             this.prepareZombie(e.key, gltf, e.targetSize);
+          } else if (e.kind === 'operator') {
+            this.prepareOperator(gltf, e.targetSize);
           } else {
             this.prepareWeapon(e.key, gltf, e.targetSize);
           }
@@ -132,6 +161,98 @@ export class AssetLibrary {
     return new Promise((resolve, reject) => {
       this.loader.load(url, resolve, undefined, reject);
     });
+  }
+
+  private prepareOperator(gltf: GLTF, targetHeight: number): void {
+    const root = gltf.scene;
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const safeH = Math.max(0.001, size.y);
+    const scale = targetHeight / safeH;
+
+    // Grounded, weathered military finish — zero plastic sheen inside dark horror lighting!
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        obj.frustumCulled = false;
+        const mat = obj.material;
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          mat.color.multiplyScalar(0.86);
+          mat.roughness = Math.max(0.62, mat.roughness);
+          mat.metalness = Math.min(0.24, mat.metalness);
+          mat.envMapIntensity = 0.68;
+        }
+      }
+    });
+    bindHeightFogToObject(root);
+    this.warmQueue.push(root);
+
+    this.operatorAsset = {
+      scene: root,
+      clips: gltf.animations ?? [],
+      baseScale: scale,
+      minYOffset: -box.min.y * scale,
+    };
+  }
+
+  public cloneOperator(): LoadedOperatorAsset | null {
+    const asset = this.operatorAsset;
+    if (!asset) return null;
+    const cloned = SkeletonUtils.clone(asset.scene);
+    cloned.scale.setScalar(asset.baseScale);
+    cloned.position.y = asset.minYOffset;
+    // Rotate +Z model forward to match NACHT ZERO's -Z camera aim direction
+    cloned.rotation.y = Math.PI;
+
+    const bones: OperatorBones = {
+      spine02: null,
+      spine: null,
+      head: null,
+      rightArm: null,
+      rightForeArm: null,
+      rightHand: null,
+      leftArm: null,
+      leftForeArm: null,
+      leftHand: null,
+      leftUpLeg: null,
+      leftLeg: null,
+      rightUpLeg: null,
+      rightLeg: null,
+    };
+    cloned.traverse((obj) => {
+      switch (obj.name) {
+        case 'Spine02': bones.spine02 = obj; break;
+        case 'Spine': bones.spine = obj; break;
+        case 'Head': bones.head = obj; break;
+        case 'RightArm': bones.rightArm = obj; break;
+        case 'RightForeArm': bones.rightForeArm = obj; break;
+        case 'RightHand': bones.rightHand = obj; break;
+        case 'LeftArm': bones.leftArm = obj; break;
+        case 'LeftForeArm': bones.leftForeArm = obj; break;
+        case 'LeftHand': bones.leftHand = obj; break;
+        case 'LeftUpLeg': bones.leftUpLeg = obj; break;
+        case 'LeftLeg': bones.leftLeg = obj; break;
+        case 'RightUpLeg': bones.rightUpLeg = obj; break;
+        case 'RightLeg': bones.rightLeg = obj; break;
+      }
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+        copyHeightFogHooks(obj.material, obj.material);
+      }
+    });
+
+    const holder = new THREE.Group();
+    holder.rotation.order = 'YXZ';
+    holder.add(cloned);
+    return {
+      root: holder,
+      clips: asset.clips,
+      rightHand: bones.rightHand,
+      bones,
+      height: 1.86,
+    };
   }
 
   private prepareZombie(key: string, gltf: GLTF, targetHeight: number): void {
