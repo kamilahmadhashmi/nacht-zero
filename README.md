@@ -141,11 +141,6 @@ Every push to `main` runs `typecheck → test → build` and auto-deploys to **G
 
 ---
 
-## INSPIRATION & CREDITS
-
-**NACHT ZERO** is an independent, original browser game inspired by [https://nzp.gay/](https://nzp.gay/) (*Nazi Zombies: Portable* / NZ:P) and the classic round-based survival loop pioneered in early *Call of Duty: Zombies*.
-
-No source code, maps, audio files, or proprietary assets were copied from `nzp.gay` or any commercial game. All game systems, level blueprints, Web Audio engine, procedural arm/environment textures, post-processing pipeline, and UI were written independently.
 
 ### Third-Party CC0 / CC BY 4.0 Assets & Open-Source Libraries
 - **Zombie Characters, Blind Stalker & Animations (CC BY 4.0):** `"Zombie Soldier"`, `"Zombie Walker"`, `"Zombie Runner"`, `"Zombie Crawler"`, `"Zombie Brute"`, `"Zombie Bloated"`, `"Zombie Rotten"`, `"Zombie Nurse"`, `"Zombie Woman"`, `"Zombie Worker"`, `"Zombie Prisoner"`, `"Zombie Office Worker"`, and `"Blind Stalker"` by **vinish.dev** ([zombies](https://vinish.dev/free-3d-models/zombies), [monsters](https://vinish.dev/free-3d-models/monsters)), CC BY 4.0 — decimated to ~13k–17k tris via `@gltf-transform/cli`.
