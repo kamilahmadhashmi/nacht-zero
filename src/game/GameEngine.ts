@@ -635,7 +635,7 @@ export class GameEngine {
       if (!ent) {
         const archetype = decodeArchetype(archIdx);
         const rig = createZombieRig(archetype, this.currentMapId);
-        bindHeightFogToObject(rig.root);
+        // Zombie GLB materials already inherit pre-warmed height-fog hooks from AssetLibrary!
         rig.root.position.set(x, y, z);
         rig.root.rotation.set(0, yaw, 0);
         this.scene.add(rig.root);
@@ -1511,6 +1511,9 @@ export class GameEngine {
       this.needsStaticRender = false;
       this.worldTime += menuDt;
       this.menuTime += menuDt * (this.settings.reducedMotion ? 0.25 : 1);
+      if (assetLibrary.hasPendingWarm()) {
+        assetLibrary.prewarmStep(this.renderer, this.scene, this.camera);
+      }
       this.updateAtmosphere(menuDt);
       const mc = this.blueprint.menuCamera;
       this.camera.position.set(
@@ -1543,6 +1546,9 @@ export class GameEngine {
     }
 
     this.worldTime += dt;
+    if (assetLibrary.hasPendingWarm()) {
+      assetLibrary.prewarmStep(this.renderer, this.scene, this.camera);
+    }
     this.updateAtmosphere(dt);
 
     if (this.phase === 'playing' || this.phase === 'reviving') {
@@ -2665,7 +2671,7 @@ export class GameEngine {
     }
 
     const rig = createZombieRig(archetype, this.currentMapId);
-    bindHeightFogToObject(rig.root);
+    // Zombie GLB materials already inherit pre-warmed height-fog hooks from AssetLibrary!
     const baseHp = computeZombieHealth(this.round, diff.healthMult);
     const hp =
       archetype === 'brute'

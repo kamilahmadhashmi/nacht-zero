@@ -116,6 +116,17 @@ export function installHeightFogShaderPatch(): void {
 const patchedMaterials = new WeakSet<THREE.Material>();
 
 /**
+ * Copies height-fog shader hooks from an already-patched template material onto a clone
+ * WITHOUT setting `needsUpdate = true` (prevents synchronous shader re-init stalls on spawn).
+ */
+export function copyHeightFogHooks(src: THREE.Material, dst: THREE.Material): void {
+  if (!patchedMaterials.has(src) || patchedMaterials.has(dst)) return;
+  dst.onBeforeCompile = src.onBeforeCompile;
+  dst.customProgramCacheKey = src.customProgramCacheKey;
+  patchedMaterials.add(dst);
+}
+
+/**
  * Attaches shared animated `uNzFogTime` & `uNzFogBoost` uniform references to
  * built-in Three.js materials within `root`. Idempotent per material instance.
  */

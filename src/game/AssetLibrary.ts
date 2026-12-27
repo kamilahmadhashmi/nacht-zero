@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { bindHeightFogToObject, copyHeightFogHooks } from '../render/HeightFogShader';
 import type { MapId, WeaponId, ZombieArchetype } from './types';
 
 export interface LoadedZombieAsset {
@@ -29,8 +30,52 @@ export class AssetLibrary {
   private readonly zombieAssets = new Map<string, LoadedZombieAsset>();
   private readonly weaponAssets = new Map<string, THREE.Object3D>();
   private readonly papMatCache = new Map<number, THREE.MeshStandardMaterial>();
+  private readonly warmQueue: THREE.Object3D[] = [];
   private loadPromise: Promise<void> | null = null;
   public ready = false;
+
+  public hasPendingWarm(): boolean {
+    return this.warmQueue.length > 0;
+  }
+
+  /**
+   * Staggered non-blocking GPU pre-warm (1 template GLB per frame after preload).
+   * Uploads PBR textures to VRAM and compiles skinned/height-fog GLSL programs
+   * ahead of time so Rounds 1–5 never hitch on a new zombie archetype's first spawn!
+   */
+  public prewarmStep(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+    const template = this.warmQueue.shift();
+    if (!template) return;
+
+    template.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          const std = m as THREE.MeshStandardMaterial;
+          if (std.map) renderer.initTexture(std.map);
+          if (std.normalMap) renderer.initTexture(std.normalMap);
+          if (std.roughnessMap) renderer.initTexture(std.roughnessMap);
+          if (std.metalnessMap) renderer.initTexture(std.metalnessMap);
+          if (std.emissiveMap) renderer.initTexture(std.emissiveMap);
+        }
+      }
+    });
+
+    const prevParent = template.parent;
+    const prevPos = template.position.clone();
+    const prevScale = template.scale.clone();
+    try {
+      template.position.set(0, -100, 0);
+      template.scale.setScalar(0.0001);
+      scene.add(template);
+      renderer.compile(scene, camera);
+    } finally {
+      scene.remove(template);
+      template.position.copy(prevPos);
+      template.scale.copy(prevScale);
+      if (prevParent) prevParent.add(template);
+    }
+  }
 
   public preload(onProgress?: (pct: number, label: string) => void): Promise<void> {
     if (this.loadPromise) return this.loadPromise;
@@ -110,10 +155,12 @@ export class AssetLibrary {
           if (hasVC) mat.vertexColors = true;
           mat.roughness = Math.max(0.55, mat.roughness);
           mat.envMapIntensity = 0.72;
-          mat.needsUpdate = true;
         }
       }
     });
+    // Patch height-fog shader hooks ONCE on the template (clones inherit without needsUpdate!)
+    bindHeightFogToObject(root);
+    this.warmQueue.push(root);
 
     this.zombieAssets.set(key, {
       scene: root,
@@ -154,13 +201,14 @@ export class AssetLibrary {
         obj.receiveShadow = false;
         if (obj.material instanceof THREE.MeshStandardMaterial) {
           obj.material.envMapIntensity = 0.95;
-          obj.material.needsUpdate = true;
         }
       }
     });
+    bindHeightFogToObject(model);
 
     wrapper.add(model);
     this.weaponAssets.set(key, wrapper);
+    this.warmQueue.push(wrapper);
   }
 
   public cloneZombie(
@@ -236,8 +284,10 @@ export class AssetLibrary {
       if (obj instanceof THREE.Mesh) {
         obj.frustumCulled = false;
         if (obj.material instanceof THREE.MeshStandardMaterial) {
-          // Clone per zombie so hit-flash tinting never flashes the entire horde!
+          // Clone per zombie so hit-flash tinting never flashes the entire horde,
+          // while copying pre-patched height-fog hooks so Three.js reuses the cached GPU program!
           const m = obj.material.clone();
+          copyHeightFogHooks(obj.material, m);
           if (archetype === 'hound') {
             // Preserve the Blind Stalker's pale ribbed horror texture & dark claws verbatim!
             m.roughness = Math.max(0.58, m.roughness);
