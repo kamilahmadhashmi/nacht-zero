@@ -295,3 +295,35 @@ export const ASHEN_DEPOT: MapBlueprint = {
 export const MAPS: Record<MapId, MapBlueprint> = {
   depot: ASHEN_DEPOT,
 };
+
+/**
+ * Resolves floor footstep/shell surface and indoor reverb classification.
+ * Checks the hollow walk-through Containment Boxcar zone first so it reports
+ * enclosed steel rather than inheriting the exterior switchyard dirt rectangle.
+ */
+export function resolveSurfaceAt(
+  blueprint: MapBlueprint,
+  x: number,
+  z: number
+): { surface: 'concrete' | 'dirt' | 'metal' | 'wood'; isIndoor: boolean } {
+  for (const zone of blueprint.zones) {
+    if (
+      zone.id === 'boxcar' &&
+      x >= zone.minX &&
+      x <= zone.maxX &&
+      z >= zone.minZ &&
+      z <= zone.maxZ
+    ) {
+      return { surface: 'metal', isIndoor: true };
+    }
+  }
+  for (const f of blueprint.floors) {
+    if (Math.abs(x - f.x) <= f.w * 0.5 && Math.abs(z - f.z) <= f.d * 0.5) {
+      return {
+        surface: f.mat === 'trench' ? 'dirt' : 'concrete',
+        isIndoor: Boolean(f.hasCeiling),
+      };
+    }
+  }
+  return { surface: 'dirt', isIndoor: false };
+}

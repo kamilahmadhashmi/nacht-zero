@@ -18,6 +18,7 @@ import {
 import * as THREE from 'three';
 import type { GraphicsQuality, VisualStyle } from '../game/types';
 import { Ps2Effect } from './Ps2Effect';
+import { FULLSCREEN_NDC_VERTEX_SHADER } from './HdrVertex';
 import type { ResolvedTier } from '../game/AutoQuality';
 
 export interface DreadFxState {
@@ -52,13 +53,7 @@ class SanitizeHdrPass extends Pass {
         uBlackout: { value: 0 },
         uStyleModern: { value: 1 },
       },
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
+      vertexShader: FULLSCREEN_NDC_VERTEX_SHADER,
       fragmentShader: /* glsl */ `
         uniform sampler2D tDiffuse;
         uniform float uDread;

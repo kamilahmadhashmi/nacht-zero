@@ -110,7 +110,7 @@ export class AssetLibrary {
       template.position.set(0, -100, 0);
       template.scale.setScalar(0.0001);
       scene.add(template);
-      renderer.compile(scene, camera);
+      renderer.compile(template, camera, scene);
     } finally {
       scene.remove(template);
       template.position.copy(prevPos);

@@ -48,6 +48,7 @@ import type RAPIER_TYPES from '@dimforge/rapier3d-compat';
 import { createRealisticGrenadeGroup, disposeGrenadeAssets } from './GrenadeModel';
 import { HorrorDirector, type HorrorEventKind } from './HorrorDirector';
 import { AutoQualityGovernor, computeBudgetPixelRatio, resolveEffectiveTier, type ResolvedTier } from './AutoQuality';
+import { FramePacer } from './FramePacer';
 import { updateZombieAnimController } from './ZombieAnimController';
 import { ParticleSystem } from './ParticleSystem';
 import { PhysicsWorld } from './PhysicsWorld';
@@ -70,7 +71,7 @@ import { buildWeaponModel, type BuiltWeaponModel } from './WeaponModels';
 import { assetLibrary } from './AssetLibrary';
 import { createZombieRig, playZombieAnim, sampleVaultPose, type ZombieRig } from './ZombieModels';
 import { buildMap, type BuiltMap, type BuiltWindow } from '../world/MapBuilder';
-import { MAPS, type MapBlueprint } from '../world/MapData';
+import { MAPS, resolveSurfaceAt, type MapBlueprint } from '../world/MapData';
 import { FlowFieldPathfinder, type FlowDirection } from '../world/Pathfinder';
 import { TextureFactory } from '../world/TextureFactory';
 
@@ -246,7 +247,8 @@ export class GameEngine {
   private devFrameCount = 0;
   private readonly autoQuality = new AutoQualityGovernor();
   private effectiveTier: ResolvedTier = 'medium';
-  private frameCapAccum = 0;
+  private readonly framePacer = new FramePacer();
+  private touchInteractHeld = false;
   private shadowUpdateAccum = 0;
   private webglLost = false;
   private contextLostEl: HTMLDivElement | null = null;
@@ -532,6 +534,9 @@ export class GameEngine {
       },
       onReload: () => this.triggerReload(),
       onInteract: () => this.pendingInteractAction?.(),
+      onInteractHold: (active) => {
+        this.touchInteractHeld = active;
+      },
       onJump: () => {
         if (this.grounded && this.phase === 'playing') {
           this.pvy = 6.2;
@@ -1120,8 +1125,8 @@ export class GameEngine {
       }
     }
 
-    // Hold E revive progress when standing near a downed teammate
-    if (this.reviveHoldTargetId && this.keys.has('KeyE') && !this.downed) {
+    // Hold E revive progress when standing near a downed teammate (keyboard or touch)
+    if (this.reviveHoldTargetId && (this.keys.has('KeyE') || this.touchInteractHeld) && !this.downed) {
       const target = this.remoteAvatars.get(this.reviveHoldTargetId);
       if (target && target.state === 'downed' && Math.hypot(target.targetX - this.px, target.targetZ - this.pz) <= 2.6) {
         this.reviveHoldProgress += dt / 2.0;
@@ -1697,6 +1702,10 @@ export class GameEngine {
   private onWebGLContextLost = (ev: Event): void => {
     ev.preventDefault();
     this.webglLost = true;
+    if (this.rafId !== 0) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
     if (!this.contextLostEl) {
       const el = document.createElement('div');
       el.setAttribute('role', 'alert');
@@ -1717,6 +1726,11 @@ export class GameEngine {
     this.resize();
     this.renderer.shadowMap.needsUpdate = true;
     this.needsStaticRender = true;
+    this.framePacer.reset();
+    this.lastTime = performance.now();
+    if (!this.disposed && !this.tabHidden && this.rafId === 0) {
+      this.rafId = requestAnimationFrame(this.loop);
+    }
   };
 
   public requestPointerLockSafe(): void {
@@ -1873,14 +1887,12 @@ export class GameEngine {
     this.lastTime = now;
     const cap = this.settings.frameCap ?? '60';
     if (this.phase === 'playing' && cap !== 'uncapped') {
-      const targetInterval = cap === '30' ? 1 / 30 : 1 / 60;
-      this.frameCapAccum += rawDt;
-      if (this.frameCapAccum < targetInterval * 0.94) return;
-      const clampedStep = Math.min(0.05, Math.max(0.001, this.frameCapAccum));
-      this.frameCapAccum = 0;
-      rawDt > 0 ? this.tickFrame(clampedStep, rawDt) : this.tickFrame(0.016, 0.016);
+      const paced = this.framePacer.step(rawDt, cap === '30' ? 30 : 60);
+      if (!paced) return;
+      this.tickFrame(paced.simDt, paced.intervalDt);
       return;
     }
+    this.framePacer.reset();
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
     this.tickFrame(dt, rawDt);
   };
@@ -2193,15 +2205,7 @@ export class GameEngine {
   }
 
   private getSurfaceAt(x: number, z: number): { surface: SurfaceType; isIndoor: boolean } {
-    for (const f of this.blueprint.floors) {
-      if (Math.abs(x - f.x) <= f.w * 0.5 && Math.abs(z - f.z) <= f.d * 0.5) {
-        return {
-          surface: f.mat === 'trench' ? 'dirt' : 'concrete',
-          isIndoor: Boolean(f.hasCeiling),
-        };
-      }
-    }
-    return { surface: 'dirt', isIndoor: false };
+    return resolveSurfaceAt(this.blueprint, x, z);
   }
 
   private updatePlayer(dt: number): void {

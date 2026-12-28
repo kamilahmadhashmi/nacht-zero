@@ -6,6 +6,7 @@ export interface TouchControlCallbacks {
   onFire: (active: boolean) => void;
   onReload: () => void;
   onInteract: () => void;
+  onInteractHold?: (active: boolean) => void;
   onJump: () => void;
 }
 
@@ -106,7 +107,9 @@ export class TouchControls {
     btnFire.addEventListener('touchend', () => cb.onFire(false), { passive: true });
     btnFire.addEventListener('touchcancel', () => cb.onFire(false), { passive: true });
     btnReload.addEventListener('touchstart', (e) => { e.preventDefault(); cb.onReload(); }, { passive: false });
-    btnUse.addEventListener('touchstart', (e) => { e.preventDefault(); cb.onInteract(); }, { passive: false });
+    btnUse.addEventListener('touchstart', (e) => { e.preventDefault(); cb.onInteract(); cb.onInteractHold?.(true); }, { passive: false });
+    btnUse.addEventListener('touchend', () => cb.onInteractHold?.(false), { passive: true });
+    btnUse.addEventListener('touchcancel', () => cb.onInteractHold?.(false), { passive: true });
     btnJump.addEventListener('touchstart', (e) => { e.preventDefault(); cb.onJump(); }, { passive: false });
   }
 
