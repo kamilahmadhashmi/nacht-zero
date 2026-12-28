@@ -8,6 +8,7 @@ import * as THREE from 'three';
 export const heightFogUniforms = {
   uNzFogTime: { value: 0 },
   uNzFogBoost: { value: 0 },
+  uNzEventFog: { value: 0 },
 };
 
 let installed = false;
@@ -69,6 +70,7 @@ export function installHeightFogShaderPatch(): void {
   varying vec3 vFogWorldPos;
   uniform float uNzFogTime;
   uniform float uNzFogBoost;
+  uniform float uNzEventFog;
   #ifdef FOG_EXP2
     uniform float fogDensity;
   #else
@@ -82,28 +84,43 @@ export function installHeightFogShaderPatch(): void {
 #ifdef USE_FOG
   #ifdef FOG_EXP2
     float _nzDist = max( 0.0, vFogDepth );
-    // Base exponential atmospheric fog
-    float _nzBase = 1.0 - exp( - fogDensity * fogDensity * _nzDist * _nzDist );
+    float _nzTotalBoost = clamp( uNzFogBoost + uNzEventFog * 0.72, 0.0, 1.25 );
+    float _nzBoost01 = clamp( _nzTotalBoost, 0.0, 1.0 );
 
-    // Wenzel-style swirling knee-high ground fog around doorways, trenches & zombies
+    // Base exponential atmospheric fog (heavier push during Round-5 / fog_surge events)
+    float _nzEffDens = fogDensity * ( 1.0 + uNzEventFog * 0.68 );
+    float _nzBase = 1.0 - exp( - _nzEffDens * _nzEffDens * _nzDist * _nzDist );
+
+    // Layer 1: Wenzel-style swirling knee-high ground fog around doorways, rails & zombies
     float _nzRelY = max( 0.0, vFogWorldPos.y + 0.12 );
-    float _nzHeightFalloff = mix( 1.28, 0.62, clamp( uNzFogBoost, 0.0, 1.0 ) );
+    float _nzHeightFalloff = mix( 1.18, 0.56, _nzBoost01 );
     float _nzHeightMask = exp( - _nzRelY * _nzHeightFalloff );
 
-    // Cheap trigonometric domain-warped mist wisps (zero texture lookup)
-    float _nzT = uNzFogTime * 0.24;
-    vec2 _nzP = vFogWorldPos.xz * 0.16 + vec2( _nzT * 0.55, -_nzT * 0.32 );
-    float _nzWisp = 0.5 + 0.5 * (
-      sin( _nzP.x * 1.3 + cos( _nzP.y * 1.1 + _nzT ) * 1.4 ) *
-      cos( _nzP.y * 1.15 - sin( _nzP.x * 0.9 - _nzT * 0.7 ) * 1.2 )
-    );
-    float _nzNearGate = smoothstep( 1.2, 6.5, _nzDist );
-    float _nzGroundStrength = mix( 0.34, 0.72, clamp( uNzFogBoost, 0.0, 1.0 ) );
-    float _nzGroundFog = _nzHeightMask * _nzNearGate * ( 0.45 + 0.55 * _nzWisp ) * _nzGroundStrength * ( 1.0 - exp( - _nzDist * 0.11 ) );
+    // Layer 2: Oppressive chest/eye-level drifting corridor mist (Silent Hill 2 / Stalker feel)
+    float _nzMidBand = exp( - pow( ( vFogWorldPos.y - 1.75 ) * 0.72, 2.0 ) );
 
-    float fogFactor = clamp( _nzBase + ( 1.0 - _nzBase ) * _nzGroundFog, 0.0, 0.985 );
-    // Subtle cool-slate depth tint for low-lying mist so silhouettes pop against ankles
-    vec3 _nzFinalFogCol = mix( fogColor, fogColor * vec3( 0.86, 0.98, 1.12 ), _nzHeightMask * 0.35 );
+    // Cheap trigonometric domain-warped mist wisps (zero texture lookup)
+    float _nzT = uNzFogTime * 0.22;
+    vec2 _nzP = vFogWorldPos.xz * 0.15 + vec2( _nzT * 0.52, -_nzT * 0.30 );
+    float _nzWisp = 0.5 + 0.5 * (
+      sin( _nzP.x * 1.3 + cos( _nzP.y * 1.1 + _nzT ) * 1.45 ) *
+      cos( _nzP.y * 1.15 - sin( _nzP.x * 0.92 - _nzT * 0.68 ) * 1.25 )
+    );
+    vec2 _nzP2 = vFogWorldPos.xz * 0.09 + vec2( -_nzT * 0.36, _nzT * 0.24 );
+    float _nzBank = 0.5 + 0.5 * sin( _nzP2.x * 1.7 + sin( _nzP2.y * 1.4 + _nzT * 0.5 ) * 1.6 );
+
+    float _nzNearGate = smoothstep( 1.0, 5.8, _nzDist );
+    float _nzGroundStrength = mix( 0.38, 0.78, _nzBoost01 );
+    float _nzGroundFog = _nzHeightMask * _nzNearGate * ( 0.44 + 0.56 * _nzWisp ) * _nzGroundStrength * ( 1.0 - exp( - _nzDist * 0.12 ) );
+
+    float _nzMidGate = smoothstep( 3.2, 11.5, _nzDist );
+    float _nzMidStrength = mix( 0.16, 0.58, _nzBoost01 );
+    float _nzMidFog = _nzMidBand * _nzMidGate * ( 0.35 + 0.65 * _nzBank ) * _nzMidStrength * ( 1.0 - exp( - _nzDist * 0.085 ) );
+
+    float fogFactor = clamp( _nzBase + ( 1.0 - _nzBase ) * clamp( _nzGroundFog + _nzMidFog, 0.0, 0.96 ), 0.0, 0.99 );
+    // Cold desaturated ash-slate mist shifting to bruised storm-slate during nightmare rounds
+    vec3 _nzLowTint = mix( vec3( 0.84, 0.94, 1.06 ), vec3( 0.70, 0.76, 0.88 ), _nzBoost01 );
+    vec3 _nzFinalFogCol = mix( fogColor, fogColor * _nzLowTint, clamp( _nzHeightMask * 0.4 + _nzMidBand * 0.25, 0.0, 0.65 ) );
     gl_FragColor.rgb = mix( gl_FragColor.rgb, _nzFinalFogCol, fogFactor );
   #else
     float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
@@ -155,14 +172,16 @@ export function bindHeightFogToObject(root: THREE.Object3D): void {
         if (prevCompile) prevCompile(shader, renderer);
         shader.uniforms.uNzFogTime = heightFogUniforms.uNzFogTime;
         shader.uniforms.uNzFogBoost = heightFogUniforms.uNzFogBoost;
+        shader.uniforms.uNzEventFog = heightFogUniforms.uNzEventFog;
       };
-      mat.customProgramCacheKey = () => `${prevCacheKey ? prevCacheKey.call(mat) : ''}|nz-hfog-v1`;
+      mat.customProgramCacheKey = () => `${prevCacheKey ? prevCacheKey.call(mat) : ''}|nz-hfog-v2`;
       mat.needsUpdate = true;
     }
   });
 }
 
-export function updateHeightFogUniforms(worldTime: number, fogBlend: number): void {
+export function updateHeightFogUniforms(worldTime: number, fogBlend: number, eventFog = 0): void {
   heightFogUniforms.uNzFogTime.value = worldTime;
   heightFogUniforms.uNzFogBoost.value = Math.max(0, Math.min(1, fogBlend));
+  heightFogUniforms.uNzEventFog.value = Math.max(0, Math.min(1, eventFog));
 }

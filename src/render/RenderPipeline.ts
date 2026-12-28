@@ -21,6 +21,8 @@ import { Ps2Effect } from './Ps2Effect';
 
 export interface DreadFxState {
   fogBlend: number;
+  eventFog?: number;
+  blackout?: number;
   hpRatio: number;
   hitPulse: number;
   downed: boolean;
@@ -31,10 +33,11 @@ export interface DreadFxState {
 }
 
 /**
- * Lightweight full-screen HDR sanitizer placed right before `BloomEffect`.
- * Prevents any single `NaN` / `Inf` pixel (e.g. from degenerate normals, AO,
- * or additive particles) from poisoning Bloom's mipmap pyramid and blacking
- * out the entire frame.
+ * Lightweight full-screen HDR sanitizer + zero-extra-pass cinematic horror grade
+ * placed right before `BloomEffect`.
+ * - Prevents any `NaN` / `Inf` pixel from poisoning Bloom's mipmap pyramid.
+ * - Applies restrained *Silent Hill 2 / RE2 Remake* desaturated steel-shadow grading
+ *   that keeps blood crimson & hazard amber punching out of cold abandoned darkness.
  */
 class SanitizeHdrPass extends Pass {
   private readonly mat: THREE.ShaderMaterial;
@@ -42,7 +45,12 @@ class SanitizeHdrPass extends Pass {
     super('SanitizeHdrPass');
     this.needsSwap = true;
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: null } },
+      uniforms: {
+        tDiffuse: { value: null },
+        uDread: { value: 0 },
+        uBlackout: { value: 0 },
+        uStyleModern: { value: 1 },
+      },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
         void main() {
@@ -52,6 +60,9 @@ class SanitizeHdrPass extends Pass {
       `,
       fragmentShader: /* glsl */ `
         uniform sampler2D tDiffuse;
+        uniform float uDread;
+        uniform float uBlackout;
+        uniform float uStyleModern;
         varying vec2 vUv;
         void main() {
           vec4 c = texture2D(tDiffuse, vUv);
@@ -59,13 +70,38 @@ class SanitizeHdrPass extends Pass {
           if (!(rgb.r >= 0.0 && rgb.r <= 64.0)) rgb.r = 0.0;
           if (!(rgb.g >= 0.0 && rgb.g <= 64.0)) rgb.g = 0.0;
           if (!(rgb.b >= 0.0 && rgb.b <= 64.0)) rgb.b = 0.0;
-          gl_FragColor = vec4(min(rgb, vec3(12.0)), clamp(c.a, 0.0, 1.0));
+          rgb = min(rgb, vec3(12.0));
+
+          if (uStyleModern > 0.5) {
+            float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+            // Selective survival-horror desaturation (preserve strong crimson blood & amber signs!)
+            float chroma = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
+            float redGuard = smoothstep(0.08, 0.35, rgb.r - max(rgb.g, rgb.b));
+            float desatAmt = (0.18 + uDread * 0.16) * (1.0 - redGuard * 0.65) * (1.0 - smoothstep(0.3, 1.4, chroma) * 0.35);
+            rgb = mix(rgb, vec3(luma), clamp(desatAmt, 0.0, 0.42));
+
+            // Cold desaturated industrial shadows + subtle bruised crimson tint in Round-5 / blackout
+            float shMask = 1.0 - smoothstep(0.01, 0.24, luma);
+            vec3 shTint = mix(vec3(0.86, 0.96, 1.08), vec3(1.06, 0.84, 0.86), clamp(uBlackout * 0.8 + uDread * 0.25, 0.0, 1.0));
+            rgb *= mix(vec3(1.0), shTint, shMask * (0.48 + uDread * 0.2));
+
+            // Grounded contrast curve so shadows feel heavy and oppressive without clipping highlights
+            rgb = max(vec3(0.0), rgb * (1.0 - shMask * (0.08 + uDread * 0.08)));
+          }
+
+          gl_FragColor = vec4(rgb, clamp(c.a, 0.0, 1.0));
         }
       `,
       depthTest: false,
       depthWrite: false,
     });
     this.fullscreenMaterial = this.mat;
+  }
+
+  public setGrade(dread: number, blackout: number, isModern: boolean): void {
+    this.mat.uniforms.uDread.value = dread;
+    this.mat.uniforms.uBlackout.value = blackout;
+    this.mat.uniforms.uStyleModern.value = isModern ? 1.0 : 0.0;
   }
 
   public override render(
@@ -106,6 +142,7 @@ export class RenderPipeline {
   private glitch: GlitchEffect | null = null;
   private mainEffectPass: EffectPass | null = null;
   private glitchPass: EffectPass | null = null;
+  private sanitizePass: SanitizeHdrPass | null = null;
   private readonly chromaOffset = new THREE.Vector2(0, 0);
   private envRT: THREE.WebGLRenderTarget | null = null;
   private quality: GraphicsQuality = 'high';
@@ -211,8 +248,11 @@ export class RenderPipeline {
       }
     }
 
-    // Mathematical NaN/Inf firewall right before BloomEffect's mipmap downsample
-    composer.addPass(new SanitizeHdrPass());
+    // Mathematical NaN/Inf firewall + zero-extra-pass survival-horror grade right before Bloom
+    const sanitize = new SanitizeHdrPass();
+    sanitize.setGrade(0, 0, visualStyle !== 'ps2');
+    this.sanitizePass = sanitize;
+    composer.addPass(sanitize);
 
     const bloom = new BloomEffect({
       mipmapBlur: true,
@@ -225,7 +265,7 @@ export class RenderPipeline {
     const toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
 
     if (quality === 'high') {
-      const vignette = new VignetteEffect({ offset: 0.34, darkness: 0.58 });
+      const vignette = new VignetteEffect({ offset: 0.30, darkness: 0.68 });
       this.vignette = vignette;
       const noise = new NoiseEffect({ blendFunction: BlendFunction.SOFT_LIGHT, premultiply: false });
       noise.blendMode.opacity.value = visualStyle === 'ps2' ? 0.08 : 0.18;
@@ -299,26 +339,33 @@ export class RenderPipeline {
    */
   public setDreadState(state: DreadFxState): void {
     const fog = Math.max(0, Math.min(1, state.fogBlend));
+    const evFog = Math.max(0, Math.min(1, state.eventFog ?? 0));
+    const blackout = Math.max(0, Math.min(1, state.blackout ?? 0));
+    const totalDreadFog = Math.min(1, fog + evFog * 0.65);
     const lowHp = Math.max(0, Math.min(1, (0.45 - state.hpRatio) / 0.45));
     const trauma = Math.max(0, Math.min(1, state.hitPulse * 0.85 + (state.downed ? 0.75 : 0)));
     const flash = Math.max(0, Math.min(1, state.lightningFlash));
 
+    if (this.sanitizePass) {
+      const dreadLevel = Math.min(1, Math.max(totalDreadFog * 0.9, lowHp * 0.85, blackout * 0.92, trauma * 0.7));
+      this.sanitizePass.setGrade(dreadLevel, blackout, this.visualStyle !== 'ps2');
+    }
     if (this.bloom) {
       const base = this.quality === 'high' ? 0.34 : 0.24;
-      this.bloom.intensity = base + fog * 0.06 + flash * 0.16;
+      this.bloom.intensity = base + totalDreadFog * 0.06 + blackout * 0.08 + flash * 0.16;
     }
     if (this.vignette) {
-      this.vignette.darkness = Math.min(0.88, THREE.MathUtils.lerp(0.56, 0.72, fog) + lowHp * 0.16 + trauma * 0.08 - flash * 0.12);
+      this.vignette.darkness = Math.min(0.92, THREE.MathUtils.lerp(0.66, 0.80, totalDreadFog) + blackout * 0.10 + lowHp * 0.14 + trauma * 0.08 - flash * 0.14);
     }
     if (this.noise) {
-      const base = this.visualStyle === 'ps2' ? 0.06 : 0.16;
-      this.noise.blendMode.opacity.value = THREE.MathUtils.lerp(base, base + 0.08, fog) + lowHp * 0.06;
+      const base = this.visualStyle === 'ps2' ? 0.07 : 0.19;
+      this.noise.blendMode.opacity.value = THREE.MathUtils.lerp(base, base + 0.09, totalDreadFog) + blackout * 0.06 + lowHp * 0.06;
     }
     if (this.scanline) {
-      this.scanline.blendMode.opacity.value = 0.015 + fog * 0.045 + (state.downed ? 0.05 : 0);
+      this.scanline.blendMode.opacity.value = 0.018 + totalDreadFog * 0.04 + blackout * 0.03 + (state.downed ? 0.05 : 0);
     }
     if (this.ps2) {
-      const dread = Math.min(1, Math.max(fog * 0.78, lowHp * 0.85, state.downed ? 0.95 : 0, trauma * 0.7));
+      const dread = Math.min(1, Math.max(totalDreadFog * 0.82, blackout * 0.88, lowHp * 0.85, state.downed ? 0.95 : 0, trauma * 0.7));
       this.ps2.setState(
         this.visualStyle === 'ps2' ? 1 : 0,
         state.worldTime ?? 0,
@@ -327,7 +374,7 @@ export class RenderPipeline {
       );
     }
     if (this.chromatic) {
-      const amt = state.reducedMotion ? 0 : Math.min(0.0045, fog * 0.00055 + lowHp * 0.0014 + trauma * 0.0024);
+      const amt = state.reducedMotion ? 0 : Math.min(0.0048, totalDreadFog * 0.0006 + blackout * 0.0009 + lowHp * 0.0014 + trauma * 0.0024);
       this.chromaOffset.set(amt, amt * 0.45);
     }
     if (this.glitch && this.glitchPass && this.mainEffectPass) {
@@ -364,6 +411,7 @@ export class RenderPipeline {
     this.glitch = null;
     this.mainEffectPass = null;
     this.glitchPass = null;
+    this.sanitizePass = null;
   }
 
   public dispose(): void {

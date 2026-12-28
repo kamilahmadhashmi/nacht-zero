@@ -192,6 +192,7 @@ export class AudioEngine {
   private muted = false;
   private isPaused = false;
   private tabHidden = false;
+  private silenceDuck = 0;
   private powerOn = false;
   private isIndoor = true;
   private envInitialized = false;
@@ -314,8 +315,9 @@ export class AudioEngine {
     const m = this.muted ? 0 : this.masterVol;
     this.masterGain.gain.setTargetAtTime(m, now, 0.03);
     this.sfxGain.gain.setTargetAtTime(this.sfxVol * duck, now, 0.03);
-    this.ambienceGain.gain.setTargetAtTime(this.ambienceVol * (this.isPaused ? 0.45 : 1.0), now, 0.06);
-    this.musicGain.gain.setTargetAtTime(this.musicVol * (this.isPaused ? 0.45 : 1.0), now, 0.06);
+    const silMult = Math.max(0.18, 1.0 - this.silenceDuck * 0.82);
+    this.ambienceGain.gain.setTargetAtTime(this.ambienceVol * (this.isPaused ? 0.45 : silMult), now, 0.14);
+    this.musicGain.gain.setTargetAtTime(this.musicVol * (this.isPaused ? 0.45 : silMult), now, 0.14);
     this.uiGain.gain.setTargetAtTime(this.uiVol, now, 0.02);
   }
 
@@ -700,6 +702,87 @@ export class AudioEngine {
     if (Math.abs(next - this.droneDreadLevel) < 0.04) return;
     this.droneDreadLevel = next;
     this.proceduralDrone?.setIntensity(this.darkFogActive ? Math.max(0.75, next) : next * 0.45, this.darkFogActive);
+  }
+
+  /** Smoothly ducks industrial ambience toward eerie near-silence (`dead_silence` event). */
+  public setSilenceDuck(level: number): void {
+    const next = Math.max(0, Math.min(1, level));
+    if (Math.abs(next - this.silenceDuck) < 0.03) return;
+    this.silenceDuck = next;
+    this.applyVolumes();
+  }
+
+  /** Real 3D HRTF metallic scrape / chain rattle / heavy thud strictly behind the player! */
+  public playBehindCue(playerX: number, playerZ: number, playerYaw: number): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('behindCue', 2400)) return;
+    const bx = playerX + Math.sin(playerYaw) * (4.6 + Math.random() * 2.4) + (Math.random() - 0.5) * 2.2;
+    const bz = playerZ + Math.cos(playerYaw) * (4.6 + Math.random() * 2.4) + (Math.random() - 0.5) * 2.2;
+    const url = this.pickUrl('behindCue', [
+      './audio/ambience/chains_creak.ogg',
+      './audio/ambience/metal_creak.ogg',
+      './audio/ambience/creepy_impact.ogg',
+      './audio/zombies/distant_groan.ogg',
+    ]);
+    this.playBuffer(url, {
+      gain: 0.34,
+      rate: 0.84 + Math.random() * 0.16,
+      pos: { x: bx, y: 1.5, z: bz },
+      refDist: 3.5,
+      maxDist: 28,
+      filterHz: 2800,
+    });
+  }
+
+  /** Facility-wide breaker clunk + electrical whine-down (or surge back on). */
+  public playPowerFail(isOff: boolean): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('pwrFail', 800)) return;
+    this.playBuffer('./audio/foley/power_lever.ogg', { gain: isOff ? 0.52 : 0.44, rate: isOff ? 0.68 : 1.05 });
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    if (isOff) {
+      osc.frequency.setValueAtTime(165, now);
+      osc.frequency.exponentialRampToValueAtTime(28, now + 1.35);
+    } else {
+      osc.frequency.setValueAtTime(34, now);
+      osc.frequency.exponentialRampToValueAtTime(145, now + 1.0);
+    }
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = isOff ? 340 : 420;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.14, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (isOff ? 1.4 : 1.1));
+    osc.connect(lp).connect(g).connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 1.45);
+  }
+
+  /** Distant hydraulic / ventilation industrial rumble echoing down the depot tracks. */
+  public playMachineryRumble(): void {
+    if (!this.ctx || !this.ambienceGain || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('machRumble', 2000)) return;
+    this.playBuffer('./audio/ambience/metal_creak.ogg', {
+      gain: 0.28,
+      rate: 0.58 + Math.random() * 0.14,
+      filterHz: 1100,
+      bus: 'ambience',
+    });
+    this.playSubThump(38, 1.8, 0.24);
+  }
+
+  /** Subtle unsettling distant echo when dead silence snaps back. */
+  public playDistantDreadEcho(): void {
+    if (!this.ctx || !this.ambienceGain || this.tabHidden || this.isPaused) return;
+    this.playBuffer('./audio/zombies/distant_groan.ogg', {
+      gain: 0.22,
+      rate: 0.72 + Math.random() * 0.16,
+      filterHz: 1650,
+      bus: 'ambience',
+    });
   }
 
   public playThunder(distRatio = 0.5): void {

@@ -46,6 +46,7 @@ import {
 } from '../net/CoopProtocol';
 import type RAPIER_TYPES from '@dimforge/rapier3d-compat';
 import { createRealisticGrenadeGroup, disposeGrenadeAssets } from './GrenadeModel';
+import { HorrorDirector } from './HorrorDirector';
 import { ParticleSystem } from './ParticleSystem';
 import { PhysicsWorld } from './PhysicsWorld';
 import { recordLeaderboardEntry } from './storage';
@@ -230,6 +231,7 @@ export class GameEngine {
   private fogBlend = 0;
   private lightning!: LightningSystem;
   private lightningFlash = 0;
+  private readonly horrorDirector = new HorrorDirector();
   private glitchPulse = 0;
   private groundFogGroup = new THREE.Group();
   private groundFogSheets: { mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number; speed: number; rotSpeed: number }[] = [];
@@ -428,8 +430,8 @@ export class GameEngine {
     this.camera.add(this.weaponMount);
     this.muzzleLight.position.set(0.2, -0.1, -0.9);
     this.camera.add(this.muzzleLight);
-    // Subtle player tactical headlamp so dark corners, zombies & gun steel stay richly legible!
-    const headlamp = new THREE.SpotLight(0xffe8c2, 19, 25, 0.56, 0.78, 1.25);
+    // Focused tactical horror flashlight so darkness hides corners and sweeping your beam builds dread
+    const headlamp = new THREE.SpotLight(0xe6d3b3, 18, 22, 0.43, 0.64, 1.32);
     // Positioned ahead of the first-person viewmodel so it illuminates the bunker/enemies without blowing out the gun/hands!
     headlamp.position.set(0.12, -0.06, -0.78);
     headlamp.target.position.set(0, -0.14, -11);
@@ -1457,6 +1459,8 @@ export class GameEngine {
     this.equipViewModel();
 
     this.round = 1;
+    this.horrorDirector.reset(12.0);
+    this.audio.setSilenceDuck(0);
     this.startRound(1);
     this.requestPointerLockSafe();
     this.emitHud(true);
@@ -1491,6 +1495,8 @@ export class GameEngine {
   public returnToMenu(): void {
     this.audio.setPaused(false);
     this.audio.setDarkFogMode(false, 0);
+    this.audio.setSilenceDuck(0);
+    this.horrorDirector.reset(12.0);
     this.audio.playMenuClick('back');
     this.phase = 'menu';
     this.menuRenderAccum = 1;
@@ -1618,7 +1624,10 @@ export class GameEngine {
     this.audio.setDarkFogMode(heavyFog, heavyFog ? 0.14 : 0);
     if (heavyFog) {
       this.lightning.triggerStrike(0.3, this.settings.reducedMotion ? 0.45 : 1.0);
-      this.glitchPulse = Math.max(this.glitchPulse, 0.2);
+      this.glitchPulse = Math.max(this.glitchPulse, 0.22);
+      this.horrorDirector.trigger('blackout', {
+        onPowerFail: (isOff) => this.audio.playPowerFail(isOff),
+      });
     }
     this.audio.playRoundChange(this.isHoundRound);
     this.showBanner(
@@ -1808,6 +1817,8 @@ export class GameEngine {
 
     this.pipeline.setDreadState({
       fogBlend: this.fogBlend,
+      eventFog: this.horrorDirector.state.eventFog,
+      blackout: this.horrorDirector.state.blackout,
       hpRatio: this.maxHealth > 0 ? this.health / this.maxHealth : 1,
       hitPulse: this.damageAlpha,
       downed: this.downed,
@@ -1834,67 +1845,104 @@ export class GameEngine {
     this.fogBlend = THREE.MathUtils.lerp(this.fogBlend, targetBlend, Math.min(1, dt * blendRate));
     if (Math.abs(this.fogBlend - targetBlend) < 0.002) this.fogBlend = targetBlend;
 
+    // Intensity-paced Horror Director (blackouts, fog surges, silhouettes, silence & behind-player cues)
+    const directorActive = this.phase === 'playing' || this.phase === 'reviving';
+    const hd = this.horrorDirector.update(
+      dt,
+      directorActive,
+      this.round,
+      this.fogBlend,
+      this.settings.reducedMotion,
+      {
+        onPowerFail: (isOff) => {
+          this.audio.playPowerFail(isOff);
+          if (isOff) this.glitchPulse = Math.max(this.glitchPulse, 0.14);
+        },
+        onBehindCue: () => this.audio.playBehindCue(this.px, this.pz, this.yaw),
+        onMachineryRumble: () => this.audio.playMachineryRumble(),
+        onFogSurge: () => this.audio.playDistantDreadEcho(),
+        onDeadSilenceEnd: () => this.audio.playDistantDreadEcho(),
+      },
+      4
+    );
+    this.audio.setSilenceDuck(directorActive ? hd.silenceDuck : 0);
+    if (hd.rumbleShake > 0.02 && !this.settings.reducedMotion) {
+      this.screenShake = Math.max(this.screenShake, hd.rumbleShake * 0.09);
+    }
+
     for (const l of this.builtMap.lights) {
       const targetColor = this.powerOn ? l.powerColor : l.baseColor;
-      l.light.color.setHex(targetColor).lerp(this.coolTint, 0.38);
-      l.bulbMat.color.setHex(targetColor).lerp(this.coolTint, 0.35);
-      (l.halo.material as THREE.SpriteMaterial).color.setHex(targetColor).lerp(this.coolTint, 0.35);
+      l.light.color.setHex(targetColor).lerp(this.coolTint, 0.42);
+      l.bulbMat.color.setHex(targetColor).lerp(this.coolTint, 0.38);
+      (l.halo.material as THREE.SpriteMaterial).color.setHex(targetColor).lerp(this.coolTint, 0.38);
 
-      let mult = l.requiresPower && !this.powerOn ? 0.35 : 1.0;
+      let mult = l.requiresPower && !this.powerOn ? 0.32 : 1.0;
       if (l.flicker && !this.settings.reducedMotion) {
         const wave = Math.sin(this.worldTime * 9.5 + l.phase) * Math.sin(this.worldTime * 23 + l.phase);
-        if (wave > 0.72) mult *= 0.42;
+        if (wave > 0.72) mult *= 0.38;
       }
       if (heavyFog && !this.settings.reducedMotion && Math.random() < 0.02) {
-        mult *= 0.3 + Math.random() * 0.25;
+        mult *= 0.26 + Math.random() * 0.22;
       }
-      mult *= THREE.MathUtils.lerp(0.62, 0.42, this.fogBlend);
+      // Drop ceiling/bay lights heavily during HorrorDirector blackout events (emergency red beacon takes over!)
+      mult *= Math.max(0.06, 1 - hd.blackout * 0.92);
+      mult *= THREE.MathUtils.lerp(0.52, 0.32, this.fogBlend);
       l.light.intensity = l.baseIntensity * mult;
     }
 
-    // Update animated swirling height-fog shader uniforms (1 CPU write/frame)
-    updateHeightFogUniforms(this.worldTime, this.fogBlend);
+    // Update animated swirling multi-layer height-fog shader uniforms (1 CPU write/frame)
+    updateHeightFogUniforms(this.worldTime, this.fogBlend, hd.eventFog);
 
     // Procedural storm lightning bolts exposing silhouettes through dark fog
     const stormActive = this.phase === 'playing' || this.phase === 'menu' || this.phase === 'reviving';
-    this.lightningFlash = this.lightning.update(dt, this.fogBlend, this.settings.reducedMotion, stormActive);
+    this.lightningFlash = this.lightning.update(dt, Math.min(1, this.fogBlend + hd.eventFog * 0.5), this.settings.reducedMotion, stormActive);
 
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.setHex(DEFAULT_LEVEL_FOG_COLOR);
       if (this.lightningFlash > 0.01) {
         // Brief cold-slate sky illumination lifts silhouettes out of the darkness
-        this.scene.fog.color.lerp(this.coolTint, this.lightningFlash * 0.42);
+        this.scene.fog.color.lerp(this.coolTint, this.lightningFlash * 0.48);
       }
       if (this.scene.background instanceof THREE.Color) {
         this.scene.background.copy(this.scene.fog.color);
       }
-      const normalDensity = getLevelFogDensity(this.blueprint.fogDensity, 1);
-      const targetDensity = THREE.MathUtils.lerp(normalDensity, getLevelFogDensity(this.blueprint.fogDensity, 5), this.fogBlend);
+      const normalDensity = getLevelFogDensity(this.blueprint.fogDensity, 1) * 1.12;
+      const surgeDensity = getLevelFogDensity(this.blueprint.fogDensity, 5);
+      const targetDensity = THREE.MathUtils.lerp(normalDensity, surgeDensity, Math.min(1, this.fogBlend + hd.eventFog * 0.65));
       this.scene.fog.density = THREE.MathUtils.lerp(this.scene.fog.density, targetDensity, Math.min(1, dt * 1.4));
     }
     if (this.ambientLight) {
+      const blkMult = 1 - hd.blackout * 0.72;
       this.ambientLight.intensity =
         this.blueprint.ambientIntensity *
-        (THREE.MathUtils.lerp(0.28, 0.16, this.fogBlend) + this.lightningFlash * 0.55);
+        (THREE.MathUtils.lerp(0.16, 0.09, this.fogBlend) * blkMult + this.lightningFlash * 0.58);
     }
     if (this.hemiLight) {
+      const blkMult = 1 - hd.blackout * 0.74;
       this.hemiLight.intensity =
         this.blueprint.hemiIntensity *
-        (THREE.MathUtils.lerp(0.26, 0.14, this.fogBlend) + this.lightningFlash * 0.65);
+        (THREE.MathUtils.lerp(0.15, 0.08, this.fogBlend) * blkMult + this.lightningFlash * 0.68);
     }
 
-    // Drive generative FM/granular drone from dark fog + low health + power state
+    // Drive generative FM/granular drone from dark fog + blackout + low health + power state
     if (this.phase === 'playing' || this.phase === 'reviving') {
       const hpRatio = this.maxHealth > 0 ? this.health / this.maxHealth : 1;
       const lowHpDread = Math.max(0, (0.45 - hpRatio) / 0.45);
-      const powerDread = this.powerOn ? 0 : 0.22;
-      this.audio.setDreadLevel(Math.min(1, Math.max(this.fogBlend, lowHpDread * 0.85, powerDread, this.downed ? 0.95 : 0)));
+      const powerDread = this.powerOn ? 0 : 0.25;
+      this.audio.setDreadLevel(Math.min(1, Math.max(this.fogBlend, hd.blackout * 0.9, hd.eventFog * 0.75, lowHpDread * 0.85, powerDread, this.downed ? 0.95 : 0)));
     } else {
       this.audio.setDreadLevel(0);
     }
     if (this.headlamp) {
-      this.headlamp.intensity = 19 * THREE.MathUtils.lerp(1.05, 1.32, this.fogBlend);
-      this.headlamp.distance = THREE.MathUtils.lerp(24, 16, this.fogBlend);
+      const flick = 1 - hd.flashlightFlicker * 0.82;
+      this.headlamp.intensity = 18 * THREE.MathUtils.lerp(1.0, 1.3, this.fogBlend) * (1 + hd.blackout * 0.14) * flick;
+      this.headlamp.distance = THREE.MathUtils.lerp(22, 15, Math.min(1, this.fogBlend + hd.eventFog * 0.5));
+      if (!this.settings.reducedMotion && this.phase === 'playing') {
+        this.headlamp.target.position.x = Math.sin(this.worldTime * 0.9) * 0.18;
+        this.headlamp.target.position.y = -0.14 + Math.cos(this.worldTime * 1.25) * 0.1;
+      } else {
+        this.headlamp.target.position.set(0, -0.14, -11);
+      }
     }
 
     // Permanent drifting Round-5 ground fog banks (thickens during 10x fog rounds)
@@ -3140,8 +3188,8 @@ export class GameEngine {
         }
       } else if (z.archetype === 'hound') {
         const lungeTelegraph = z.state === 'chasing' && z.attackTimer <= 0.26 && Math.hypot(this.px - z.x, this.pz - z.z) < 2.2;
-        const emHex = lungeTelegraph ? 0x7a2410 : this.fogBlend > 0.15 ? 0x3b1e0c : 0x000000;
-        const emInt = lungeTelegraph ? 0.56 : this.fogBlend > 0.15 ? 0.22 + this.fogBlend * 0.16 : 0;
+        const emHex = lungeTelegraph ? 0x7a2410 : this.fogBlend > 0.15 ? 0x3b1e0c : 0x1a0c06;
+        const emInt = lungeTelegraph ? 0.62 : this.fogBlend > 0.15 ? 0.26 + this.fogBlend * 0.18 : 0.1;
         for (const m of z.rig.bodyMaterials) {
           m.emissive.setHex(emHex);
           m.emissiveIntensity = emInt;
@@ -3408,6 +3456,14 @@ export class GameEngine {
           pushBone(vb.rightArm, -0.34 * tk);
         }
 
+        // Unnatural broken-neck erratic twitch & jaw snarl synced to horror state (restored via vaultUndo!)
+        if (z.state === 'chasing' && z.archetype !== 'hound' && z.archetype !== 'crawler' && z.rig.vaultBones?.spine) {
+          const twitchGate = Math.sin(this.worldTime * 4.3 + z.id * 3.1) * Math.sin(this.worldTime * 11.7 + z.id);
+          const twitchX = twitchGate > 0.82 ? 0.14 : 0.04;
+          z.rig.vaultBones.spine.rotation.x += twitchX;
+          z.vaultUndo.push({ bone: z.rig.vaultBones.spine, dx: twitchX });
+        }
+
         // Procedural `mixamorig:Jaw` snarl/bite animation synced to attack & groans!
         if (z.rig.jawBone) {
           const open =
@@ -3531,7 +3587,7 @@ export class GameEngine {
       this.powerDip = Math.max(this.powerDip, 0.72);
     }
 
-    // Living industrial world animations (swaying cables, fluorescent flicker, beacons, drips, steam, sparks)
+    // Living industrial world animations (swaying cables/chains, flicker, rotating crimson beacon, drips, lurker)
     this.builtMap.updateDetail(
       dt,
       this.worldTime,
@@ -3539,7 +3595,10 @@ export class GameEngine {
       this.fogBlend,
       this.powerDip,
       this.particles,
-      this.settings.graphics !== 'low' && !this.settings.reducedMotion
+      this.settings.graphics !== 'low' && !this.settings.reducedMotion,
+      this.horrorDirector.state.blackout,
+      this.horrorDirector.state.silhouetteSlot,
+      this.horrorDirector.state.silhouetteAlpha
     );
 
     // Power Switch lever animation

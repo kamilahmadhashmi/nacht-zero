@@ -107,7 +107,10 @@ export interface BuiltMap {
     fogBlend: number,
     powerDip: number,
     particles: LivingWorldParticles | null,
-    enableFx: boolean
+    enableFx: boolean,
+    blackout?: number,
+    silhouetteSlot?: number,
+    silhouetteAlpha?: number
   ) => void;
   dispose: () => void;
 }
