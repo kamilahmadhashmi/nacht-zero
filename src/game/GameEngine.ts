@@ -430,8 +430,8 @@ export class GameEngine {
     this.camera.add(this.weaponMount);
     this.muzzleLight.position.set(0.2, -0.1, -0.9);
     this.camera.add(this.muzzleLight);
-    // Focused tactical horror flashlight so darkness hides corners and sweeping your beam builds dread
-    const headlamp = new THREE.SpotLight(0xe6d3b3, 18, 22, 0.43, 0.64, 1.32);
+    // Diffused tactical weapon light (soft penumbra, natural falloff — zero hard circular sticker!)
+    const headlamp = new THREE.SpotLight(0xeadbc4, 14, 24, 0.58, 0.94, 1.55);
     // Positioned ahead of the first-person viewmodel so it illuminates the bunker/enemies without blowing out the gun/hands!
     headlamp.position.set(0.12, -0.06, -0.78);
     headlamp.target.position.set(0, -0.14, -11);
@@ -1912,16 +1912,16 @@ export class GameEngine {
       this.scene.fog.density = THREE.MathUtils.lerp(this.scene.fog.density, targetDensity, Math.min(1, dt * 1.4));
     }
     if (this.ambientLight) {
-      const blkMult = 1 - hd.blackout * 0.72;
+      const blkMult = 1 - hd.blackout * 0.68;
       this.ambientLight.intensity =
         this.blueprint.ambientIntensity *
-        (THREE.MathUtils.lerp(0.16, 0.09, this.fogBlend) * blkMult + this.lightningFlash * 0.58);
+        (THREE.MathUtils.lerp(0.26, 0.13, this.fogBlend) * blkMult + this.lightningFlash * 0.58);
     }
     if (this.hemiLight) {
-      const blkMult = 1 - hd.blackout * 0.74;
+      const blkMult = 1 - hd.blackout * 0.7;
       this.hemiLight.intensity =
         this.blueprint.hemiIntensity *
-        (THREE.MathUtils.lerp(0.15, 0.08, this.fogBlend) * blkMult + this.lightningFlash * 0.68);
+        (THREE.MathUtils.lerp(0.24, 0.12, this.fogBlend) * blkMult + this.lightningFlash * 0.68);
     }
 
     // Drive generative FM/granular drone from dark fog + blackout + low health + power state
@@ -1934,9 +1934,9 @@ export class GameEngine {
       this.audio.setDreadLevel(0);
     }
     if (this.headlamp) {
-      const flick = 1 - hd.flashlightFlicker * 0.82;
-      this.headlamp.intensity = 18 * THREE.MathUtils.lerp(1.0, 1.3, this.fogBlend) * (1 + hd.blackout * 0.14) * flick;
-      this.headlamp.distance = THREE.MathUtils.lerp(22, 15, Math.min(1, this.fogBlend + hd.eventFog * 0.5));
+      const flick = 1 - hd.flashlightFlicker * 0.78;
+      this.headlamp.intensity = 14 * THREE.MathUtils.lerp(1.0, 1.25, this.fogBlend) * (1 + hd.blackout * 0.18) * flick;
+      this.headlamp.distance = THREE.MathUtils.lerp(24, 17, Math.min(1, this.fogBlend + hd.eventFog * 0.5));
       if (!this.settings.reducedMotion && this.phase === 'playing') {
         this.headlamp.target.position.x = Math.sin(this.worldTime * 0.9) * 0.18;
         this.headlamp.target.position.y = -0.14 + Math.cos(this.worldTime * 1.25) * 0.1;

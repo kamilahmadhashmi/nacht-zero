@@ -222,12 +222,38 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     const group = new THREE.Group();
     group.position.set(d.x, d.height / 2, d.z);
     if (d.kind === 'blast') {
-      // Keep full 0..1 UVs on stenciled blast doors so "LOCKED SECTOR" never wraps/clips!
+      // Corrugated roll-up industrial shutter with stiffening ribs, vertical guide tracks & bottom bumper!
       const panel = new THREE.Mesh(new THREE.BoxGeometry(d.width, d.height, d.depth), tex.blastDoorMat);
       panel.castShadow = true;
       panel.receiveShadow = true;
       group.add(panel);
       bulletMeshes.push(panel);
+
+      // Horizontal steel stiffening slats across outer face so shutter reads with real depth
+      const slatGeo = trackGeo(new THREE.BoxGeometry(d.width - 0.12, 0.09, 0.09));
+      for (const sy of [-1.25, -0.78, -0.31, 0.16, 0.63, 1.1]) {
+        const slat = new THREE.Mesh(slatGeo, tex.rustyMetal);
+        slat.position.set(0, sy, d.depth * 0.5 + 0.025);
+        group.add(slat);
+      }
+      // Heavy rubberized bottom bumper bar + steel pull-down handle
+      const bumper = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(d.width - 0.08, 0.14, d.depth + 0.1)),
+        tex.darkConcreteWall
+      );
+      bumper.position.set(0, -d.height * 0.5 + 0.08, 0);
+      group.add(bumper);
+      const handle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 0.06, 0.12)), tex.steelPlate);
+      handle.position.set(0, -d.height * 0.5 + 0.65, d.depth * 0.5 + 0.06);
+      group.add(handle);
+
+      // Overhead steel roll-up shutter drum housing anchored above the lintel
+      const drum = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(d.width + 0.42, 0.44, d.depth + 0.32)),
+        tex.corrugatedIron
+      );
+      drum.position.set(0, d.height * 0.5 + 0.24, 0.04);
+      group.add(drum);
     } else {
       // Grounded stacked timber/concrete debris barricade seated flush at floor y = 0!
       const baseH = d.height * 0.78;
@@ -333,12 +359,21 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
       root.add(shaft);
     }
 
-    for (let i = 0; i < 4; i++) {
-      const board = new THREE.Mesh(new THREE.BoxGeometry(win.width + 0.15, 0.24, 0.1), tex.woodPlankMat);
-      const y = 1.2 + i * 0.42;
-      board.position.set(win.x, y, win.z);
+    const boardSpecs = [
+      { y: 1.22, rz: -0.055, ox: -0.06, w: win.width + 0.22, h: 0.21 },
+      { y: 1.62, rz: 0.075, ox: 0.05, w: win.width + 0.14, h: 0.18 },
+      { y: 2.04, rz: -0.04, ox: -0.03, w: win.width + 0.24, h: 0.23 },
+      { y: 2.48, rz: 0.06, ox: 0.04, w: win.width + 0.16, h: 0.2 },
+    ];
+    for (let i = 0; i < boardSpecs.length; i++) {
+      const bs = boardSpecs[i];
+      const board = new THREE.Mesh(
+        trackGeo(applyWorldBoxUVs(new THREE.BoxGeometry(bs.w, bs.h, 0.095), bs.w, bs.h, 0.095, 1.8)),
+        tex.woodPlankMat
+      );
+      board.position.set(win.x + (rotY === 0 || Math.abs(rotY) === Math.PI ? bs.ox : 0), bs.y, win.z + (Math.abs(Math.sin(rotY)) > 0.5 ? bs.ox : 0));
       board.rotation.y = rotY;
-      board.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.04;
+      board.rotation.z = bs.rz;
       board.castShadow = true;
       root.add(board);
       boards.push(board);
@@ -393,7 +428,7 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
   root.add(grenadePlane);
   const grenadePos = new THREE.Vector3(gw.x, gw.y, gw.z);
 
-  // 6) Perk Machines (5 distinct glowing cabinets)
+  // 6) Perk Machines (multi-part beveled vintage industrial vending cabinets!)
   const perkMachines: BuiltPerkMachine[] = [];
   for (const ps of blueprint.perks) {
     const def = PERKS[ps.perkId];
@@ -401,25 +436,51 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     g.position.set(ps.x, 0, ps.z);
     g.rotation.y = ps.rotY;
 
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.25, 0.78), tex.steelPlate);
-    cab.position.y = 1.125;
+    // Stepped concrete/steel base plinth
+    const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.18, 0.18, 0.88)), tex.darkConcreteWall);
+    plinth.position.y = 0.09;
+    g.add(plinth);
+
+    // Main cabinet chassis
+    const cab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.04, 2.04, 0.76)), tex.steelPlate);
+    cab.position.y = 1.18;
     cab.castShadow = true;
     g.add(cab);
+
+    // Side structural pilasters & overhanging cornice crown
+    const pilasterGeo = trackGeo(new THREE.BoxGeometry(0.11, 2.08, 0.82));
+    for (const sx of [-0.51, 0.51]) {
+      const pil = new THREE.Mesh(pilasterGeo, tex.rustyMetal);
+      pil.position.set(sx, 1.18, 0.02);
+      g.add(pil);
+    }
+    const crown = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.2, 0.18, 0.9)), tex.rustyMetal);
+    crown.position.y = 2.28;
+    g.add(crown);
+
+    // Recessed metal front frame + dispensing chute tray at waist height
+    const chute = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 0.18, 0.16)), tex.darkConcreteWall);
+    chute.position.set(0, 0.54, 0.44);
+    g.add(chute);
+    const sidePipe = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.035, 0.035, 1.9, 6)), tex.rustyMetal);
+    sidePipe.position.set(0.58, 1.15, -0.18);
+    g.add(sidePipe);
 
     const panelTex = tex.makePerkPanelTexture(def);
     const panelMat = new THREE.MeshStandardMaterial({
       map: panelTex,
       emissive: new THREE.Color(def.color),
       emissiveMap: panelTex,
-      emissiveIntensity: 0.25, // lights up strongly when Power turns on!
-      roughness: 0.3,
+      emissiveIntensity: 0.22,
+      roughness: 0.42,
+      metalness: 0.12,
     });
-    const front = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.95), panelMat);
-    front.position.set(0, 1.15, 0.405);
+    const front = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.82, 1.46)), panelMat);
+    front.position.set(0, 1.42, 0.39);
     g.add(front);
 
-    const light = new THREE.PointLight(def.color, 1.8, 6.5);
-    light.position.set(0, 1.8, 0.9);
+    const light = new THREE.PointLight(def.color, 1.6, 6.2);
+    light.position.set(0, 1.75, 0.92);
     g.add(light);
 
     root.add(g);
@@ -435,32 +496,57 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     perkMachines.push({ spec: ps, group: g, light, panelMat });
   }
 
-  // 7) Mystery Box (with animated lid, golden light pillar & floating weapon mount!)
+  // 7) Mystery Box (iron-strapped military weapons chest with corner braces & brass latches!)
   const mbGroup = new THREE.Group();
   mbGroup.position.set(blueprint.mysteryBox.x, 0, blueprint.mysteryBox.z);
   mbGroup.rotation.y = blueprint.mysteryBox.rotY;
 
-  const boxBase = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.82, 0.96), tex.crateMat);
-  boxBase.position.y = 0.41;
+  const boxBase = new THREE.Mesh(
+    trackGeo(applyWorldBoxUVs(new THREE.BoxGeometry(2.1, 0.76, 0.96), 2.1, 0.76, 0.96, 1.6)),
+    tex.crateMat
+  );
+  boxBase.position.y = 0.42;
   boxBase.castShadow = true;
   mbGroup.add(boxBase);
+  // Steel skid runners under chest + corner iron reinforcing straps
+  const skidGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.08, 1.02));
+  for (const sx of [-0.88, 0, 0.88]) {
+    const sk = new THREE.Mesh(skidGeo, tex.rustyMetal);
+    sk.position.set(sx, 0.04, 0);
+    mbGroup.add(sk);
+  }
+  const strapGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.78, 1.0));
+  for (const sx of [-1.02, -0.45, 0.45, 1.02]) {
+    const st = new THREE.Mesh(strapGeo, tex.rustyMetal);
+    st.position.set(sx, 0.42, 0);
+    mbGroup.add(st);
+  }
+  for (const lx of [-0.52, 0.52]) {
+    const latch = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.16, 0.08)), tex.hazardMat);
+    latch.position.set(lx, 0.68, 0.5);
+    mbGroup.add(latch);
+  }
 
   const lidPivot = new THREE.Group();
-  lidPivot.position.set(0, 0.82, -0.48);
-  const lidMesh = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.16, 1.0), tex.woodPlankMat);
-  lidMesh.position.set(0, 0.08, 0.48);
+  lidPivot.position.set(0, 0.8, -0.48);
+  const lidMesh = new THREE.Mesh(
+    trackGeo(applyWorldBoxUVs(new THREE.BoxGeometry(2.16, 0.14, 1.02), 2.16, 0.14, 1.02, 1.8)),
+    tex.woodPlankMat
+  );
+  lidMesh.position.set(0, 0.07, 0.48);
   lidPivot.add(lidMesh);
   mbGroup.add(lidPivot);
 
+  // Subtle translucent amber locate column (no loud cartoonish solid cylinder!)
   const beamMat = new THREE.MeshBasicMaterial({
-    color: 0xfbbf24,
+    color: 0xd99b3d,
     transparent: true,
-    opacity: 0.14,
+    opacity: 0.065,
     side: THREE.DoubleSide,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.52, 8.5, 10, 1, true), beamMat);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.46, 8.2, 10, 1, true), beamMat);
   beam.position.set(0, 4.4, 0);
   mbGroup.add(beam);
 
@@ -482,35 +568,48 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     maxZ: blueprint.mysteryBox.z + 0.8,
   });
 
-  // 8) Pack-a-Punch Forge Machine
+  // 8) Pack-a-Punch Forge Machine (layered industrial hydraulic press housing!)
   const papGroup = new THREE.Group();
   papGroup.position.set(blueprint.packAPunch.x, 0, blueprint.packAPunch.z);
   papGroup.rotation.y = blueprint.packAPunch.rotY;
 
-  const papBody = new THREE.Mesh(new THREE.BoxGeometry(2.0, 2.2, 1.15), tex.steelPlate);
-  papBody.position.y = 1.1;
+  const papPlinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.26, 0.22, 1.38)), tex.darkConcreteWall);
+  papPlinth.position.y = 0.11;
+  papGroup.add(papPlinth);
+
+  const papBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.94, 1.98, 1.08)), tex.steelPlate);
+  papBody.position.y = 1.2;
   papBody.castShadow = true;
   papGroup.add(papBody);
-  const papTrim = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.24, 1.24), tex.hazardMat);
-  papTrim.position.y = 2.15;
+  // Twin side hydraulic columns & riveted exhaust hood
+  for (const sx of [-1.02, 1.02]) {
+    const col = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 2.26, 1.22)), tex.rustyMetal);
+    col.position.set(sx, 1.22, 0);
+    papGroup.add(col);
+  }
+  const papTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.3, 0.22, 1.32)), tex.hazardMat);
+  papTrim.position.y = 2.22;
   papGroup.add(papTrim);
+  const papHood = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 0.9, 0.72)), tex.corrugatedIron);
+  papHood.position.set(0, 2.75, -0.18);
+  papGroup.add(papHood);
 
   const papCoreMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x0ea5e9,
     emissiveIntensity: 0.35,
-    roughness: 0.15,
+    roughness: 0.18,
     metalness: 0.8,
   });
-  const papCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), papCoreMat);
-  papCore.position.set(0, 1.38, 0.65);
+  const papCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), papCoreMat);
+  papCore.position.set(0, 1.42, 0.62);
   papGroup.add(papCore);
 
   const papSign = new THREE.Mesh(
     new THREE.PlaneGeometry(1.75, 0.56),
-    new THREE.MeshBasicMaterial({ map: tex.makeStencilSign('FORGE Mk-II', `UPGRADE ${PACK_A_PUNCH_COST}`, '#0c1220', '#38bdf8') })
+    new THREE.MeshBasicMaterial({ map: tex.makeStencilSign('FORGE Mk-II', `UPGRADE ${PACK_A_PUNCH_COST}`, '#14171a', '#38bdf8') })
   );
-  papSign.position.set(0, 2.55, 0.58);
+  papSign.position.set(0, 2.66, 0.58);
   papGroup.add(papSign);
 
   const papLight = new THREE.PointLight(0x38bdf8, 2.5, 9);
@@ -526,26 +625,75 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     maxZ: blueprint.packAPunch.z + 0.7,
   });
 
-  // 9) Main Power Switch (mounted flush against the concrete divider face at z = -6.65!)
+  // 9) Main Power Disconnect Panel (detailed flanged steel cabinet, ceramic bushings, voltage gauge & armored conduits!)
   const psGroup = new THREE.Group();
   psGroup.position.set(blueprint.powerSwitch.x, 1.55, blueprint.powerSwitch.z + 0.99);
   psGroup.rotation.y = blueprint.powerSwitch.rotY;
-  const psBox = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.82, 0.24), tex.steelPlate);
+
+  // Heavy back mounting plate & beveled hinged enclosure door
+  const backPlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.76, 1.06, 0.06)), tex.rustyMetal);
+  backPlate.position.z = -0.09;
+  psGroup.add(backPlate);
+  const psBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.92, 0.24)), tex.steelPlate);
+  psBox.position.z = 0.03;
+  psBox.castShadow = true;
   psGroup.add(psBox);
+  const doorLip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.54, 0.82, 0.04)), tex.corrugatedIron);
+  doorLip.position.z = 0.16;
+  psGroup.add(doorLip);
+  // Twin armored vertical steel conduits climbing up toward ceiling beam & down toward floor
+  for (const cx of [-0.18, 0.18]) {
+    const condUp = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 3.3, 6)), tex.rustyMetal);
+    condUp.position.set(cx, 2.1, -0.02);
+    psGroup.add(condUp);
+    const collar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.08, 8)), tex.steelPlate);
+    collar.position.set(cx, 0.49, -0.02);
+    psGroup.add(collar);
+  }
+  const condDn = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 1.15, 6)), tex.rustyMetal);
+  condDn.position.set(0, -1.02, -0.02);
+  psGroup.add(condDn);
+
+  // Analog voltage meter bezel + side disconnect crank lever with rubberized grip
+  const gaugeCanvas = document.createElement('canvas');
+  gaugeCanvas.width = 128; gaugeCanvas.height = 128;
+  const gctx = gaugeCanvas.getContext('2d')!;
+  gctx.fillStyle = '#1b1d1e'; gctx.fillRect(0, 0, 128, 128);
+  gctx.fillStyle = '#dfd9cb'; gctx.beginPath(); gctx.arc(64, 64, 52, 0, Math.PI * 2); gctx.fill();
+  gctx.strokeStyle = '#991b1b'; gctx.lineWidth = 8; gctx.beginPath(); gctx.arc(64, 64, 42, -0.7, 0.5); gctx.stroke();
+  gctx.strokeStyle = '#111827'; gctx.lineWidth = 5; gctx.beginPath(); gctx.moveTo(64, 64); gctx.lineTo(36, 40); gctx.stroke();
+  const gaugeTex = trackTex(new THREE.CanvasTexture(gaugeCanvas));
+  gaugeTex.colorSpace = THREE.SRGBColorSpace;
+  const gauge = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.095, 14)), trackMat(new THREE.MeshBasicMaterial({ map: gaugeTex })));
+  gauge.position.set(0, 0.24, 0.185);
+  psGroup.add(gauge);
+
+  const hazardTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.5, 0.09, 0.03)), tex.hazardMat);
+  hazardTrim.position.set(0, -0.32, 0.185);
+  psGroup.add(hazardTrim);
+
   const leverPivot = new THREE.Group();
-  leverPivot.position.set(0, -0.05, 0.16);
-  const leverBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.44, 0.08), tex.hazardMat);
-  leverBar.position.y = 0.2;
-  leverPivot.add(leverBar);
+  leverPivot.position.set(0.32, -0.04, 0.06);
+  const leverArm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.36, 0.05)), tex.steelPlate);
+  leverArm.position.set(0.04, 0.16, 0.04);
+  leverPivot.add(leverArm);
+  const leverGrip = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 0.18, 8)), tex.hazardMat);
+  leverGrip.rotation.z = Math.PI / 2;
+  leverGrip.position.set(0.09, 0.34, 0.04);
+  leverPivot.add(leverGrip);
   leverPivot.rotation.x = 0.65; // starts OFF (down)
   psGroup.add(leverPivot);
 
+  // Recessed caged pilot lamp (not a giant floating bare sphere!)
+  const cage = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.075, 0.075, 0.12, 8)), tex.rustyMetal);
+  cage.position.set(0, 0.56, 0.06);
+  psGroup.add(cage);
   const statusMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-  const statusBulb = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), statusMat);
-  statusBulb.position.set(0, 0.52, 0.08);
+  const statusBulb = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.052, 0.09, 8), statusMat);
+  statusBulb.position.set(0, 0.61, 0.06);
   psGroup.add(statusBulb);
-  const swLight = new THREE.PointLight(0xef4444, 4.0, 5.5);
-  swLight.position.set(0, 0.5, 0.55);
+  const swLight = new THREE.PointLight(0xef4444, 3.2, 5.2);
+  swLight.position.set(0, 0.62, 0.45);
   psGroup.add(swLight);
   root.add(psGroup);
 
@@ -654,41 +802,50 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
   arcGroup.visible = false;
   root.add(arcGroup);
 
-  // 11) Hanging Lamps & Dynamic Lighting (shared fixture geometries!)
+  // 11) Hanging Lamps & Dynamic Lighting (matte industrial enamel reflectors + caged wire guard!)
   const lights: BuiltLight[] = [];
-  const bulbGeo = trackGeo(new THREE.SphereGeometry(0.14, 8, 8));
-  const shadeGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.34, 0.22, 10, 1, true));
-  const rodGeo = trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.52, 6));
+  const bulbGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.05, 0.14, 8));
+  const shadeGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.36, 0.22, 12, 1, true));
+  const capGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.11, 0.12, 10));
+  const cageRingGeo = trackGeo(new THREE.TorusGeometry(0.12, 0.012, 6, 12));
+  const rodGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.62, 6));
   for (let i = 0; i < blueprint.lights.length; i++) {
     const ls = blueprint.lights[i];
-    const pl = new THREE.PointLight(ls.color, ls.intensity, ls.distance, 1.25);
+    const pl = new THREE.PointLight(ls.color, ls.intensity, ls.distance, 1.35);
     pl.position.set(ls.x, ls.y, ls.z);
     root.add(pl);
 
     const bulbMat = trackMat(new THREE.MeshBasicMaterial({ color: ls.color }));
     const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-    bulb.position.set(ls.x, ls.y + 0.08, ls.z);
+    bulb.position.set(ls.x, ls.y + 0.12, ls.z);
     root.add(bulb);
 
-    // Industrial hanging cage shade + ceiling drop rod
-    const shade = new THREE.Mesh(shadeGeo, tex.steelPlate);
+    // Matte-rusted industrial bell hood, neck collar, wire guard ring & conduit drop rod
+    const shade = new THREE.Mesh(shadeGeo, tex.rustyMetal);
     shade.position.set(ls.x, ls.y + 0.24, ls.z);
     root.add(shade);
-    const rod = new THREE.Mesh(rodGeo, tex.steelPlate);
-    rod.position.set(ls.x, ls.y + 0.52, ls.z);
+    const cap = new THREE.Mesh(capGeo, tex.darkConcreteWall);
+    cap.position.set(ls.x, ls.y + 0.4, ls.z);
+    root.add(cap);
+    const ring = new THREE.Mesh(cageRingGeo, tex.steelPlate);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(ls.x, ls.y + 0.09, ls.z);
+    root.add(ring);
+    const rod = new THREE.Mesh(rodGeo, tex.rustyMetal);
+    rod.position.set(ls.x, ls.y + 0.72, ls.z);
     root.add(rod);
 
     const haloMat = trackMat(new THREE.SpriteMaterial({
       map: tex.glowSpriteTex,
       color: ls.color,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.34,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }));
     const halo = new THREE.Sprite(haloMat);
-    halo.position.set(ls.x, ls.y, ls.z);
-    halo.scale.setScalar(2.4);
+    halo.position.set(ls.x, ls.y + 0.04, ls.z);
+    halo.scale.setScalar(1.85);
     root.add(halo);
 
     lights.push({

@@ -310,6 +310,11 @@ Every added environment prop and photoscanned material in the **PROJECT NIGHTMAR
 | `prop_barrier.glb` (`concrete_road_barrier`) | [polyhaven.com/a/concrete_road_barrier](https://polyhaven.com/a/concrete_road_barrier) | Amal Kumar | CC0 1.0 | Weathered jersey barriers along Switchyard flanks; simplified `0.08`, 512px WebP + meshopt (`128.9 KB`) |
 | `prop_extinguisher.glb` (`korean_fire_extinguisher_01`) | [polyhaven.com/a/korean_fire_extinguisher_01](https://polyhaven.com/a/korean_fire_extinguisher_01) | UM JOORIN | CC0 1.0 | Seated on floor in front of riveted H-beam column plinths; simplified `0.25`, 512px WebP + meshopt (`195.2 KB`, `2,576 tris`) |
 | `prop_jerrycan.glb` (`metal_jerrycan_green`) | [polyhaven.com/a/metal_jerrycan_green](https://polyhaven.com/a/metal_jerrycan_green) | Ulan Cabanilla | CC0 1.0 | Military fuel cans beside barrels & derailed freight boxcar; simplified `0.28`, 512px WebP + meshopt (`145.1 KB`, `2,697 tris`) |
+| `prop_generator.glb` (`portable_generator`) | [polyhaven.com/a/portable_generator](https://polyhaven.com/a/portable_generator) | James Ray Cock | CC0 1.0 | Diesel generator beside Main Power disconnect panel; simplified `0.25`, 512px WebP + meshopt (`237.7 KB`) |
+| `prop_compressor.glb` (`old_military_compressor`) | [polyhaven.com/a/old_military_compressor](https://polyhaven.com/a/old_military_compressor) | Brian Speight | CC0 1.0 | Weathered olive military compressor on West bay wall; simplified `0.16`, 512px WebP + meshopt (`261.7 KB`) |
+| `prop_tool_chest.glb` (`metal_tool_chest`) | [polyhaven.com/a/metal_tool_chest](https://polyhaven.com/a/metal_tool_chest) | Yann Kervran, John Hutcheson | CC0 1.0 | Heavy steel mechanic drawer chest on East bay wall; simplified `0.35`, 512px WebP + meshopt (`129.2 KB`) |
+| `prop_tyre.glb` (`old_tyre`) | [polyhaven.com/a/old_tyre](https://polyhaven.com/a/old_tyre) | MP | CC0 1.0 | Worn rubber tyres beside freight boxcar & Switchyard flanks; simplified `0.25`, 512px WebP + meshopt (`101.5 KB`) |
+| `prop_mil_crate.glb` (`old_military_crate`) | [polyhaven.com/a/old_military_crate](https://polyhaven.com/a/old_military_crate) | Jack Mavar | CC0 1.0 | Olive military supply crates grounding corners & Switchyard; simplified `0.40`, 512px WebP + meshopt (`153.1 KB`) |
 
 ### CC0 1.0 Photoscanned PBR Textures (`public/textures/`)
 

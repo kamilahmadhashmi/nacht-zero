@@ -181,23 +181,13 @@ export function buildWorldDetail(
   const _fxPos = new THREE.Vector3();
   const _fxNorm = new THREE.Vector3(0, 0, 1);
 
-  // Night Terror handles populated below
   let crtLight: THREE.PointLight | null = null;
   let crtScreenMat: THREE.MeshBasicMaterial | null = null;
   let emergencyBeaconPivot: THREE.Group | null = null;
   let emergencyBeaconLight: THREE.PointLight | null = null;
   let emergencyConeMat: THREE.MeshBasicMaterial | null = null;
   let emergencyGlowMat: THREE.MeshBasicMaterial | null = null;
-  let lurkerGroup: THREE.Group | null = null;
-  let lurkerBodyMat: THREE.MeshBasicMaterial | null = null;
-  let lurkerEyeMat: THREE.MeshBasicMaterial | null = null;
   const smokePlumes: { mesh: THREE.Mesh; baseY: number; phase: number }[] = [];
-  const lurkerSlots = [
-    { x: 0, z: 13.8, ry: Math.PI },       // Outside South breach window
-    { x: -13.8, z: 2.0, ry: Math.PI / 2 }, // Outside West breach window
-    { x: 13.8, z: 2.0, ry: -Math.PI / 2 }, // Outside East breach window
-    { x: -2.2, z: -21.6, ry: 0 },          // Deep Switchyard fog past boxcar
-  ];
 
   // 1) CONCRETE BASEBOARD CURBING & WALL PILASTER RIBS (1 draw call each!)
   const trimEntries: { x: number; y: number; z: number; sx: number; sy: number; sz: number }[] = [];
@@ -399,9 +389,11 @@ export function buildWorldDetail(
       cg.add(pipe);
     }
 
-    // Caged industrial fluorescent light tubes + soft feathered downward volumetric haze
-    const tubeGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.06, 1.5));
-    const housingGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.12, 1.66));
+    // Caged industrial fluorescent trough fixtures suspended by drop rods (no floating white sticks!)
+    const tubeGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.045, 1.48));
+    const housingGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.14, 1.68));
+    const endCapGeo = trackGeo(new THREE.BoxGeometry(0.44, 0.18, 0.06));
+    const dropRodGeo = trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.42, 6));
     const washGrad = document.createElement('canvas');
     washGrad.width = 128;
     washGrad.height = 128;
@@ -426,6 +418,21 @@ export function buildWorldDetail(
     washTex.colorSpace = THREE.SRGBColorSpace;
     const washGeo = trackGeo(new THREE.PlaneGeometry(1.9, 3.8));
 
+    // Steel truss diagonals bridging across the ceiling bay so roof reads as real heavy ironwork
+    const chordGeo = trackGeo(new THREE.BoxGeometry(22.0, 0.14, 0.16));
+    const strutGeo = trackGeo(new THREE.BoxGeometry(0.09, 0.92, 0.09));
+    for (const tz of [-2.2, 2.2, 6.6]) {
+      const chord = new THREE.Mesh(chordGeo, tex.rustyMetal);
+      chord.position.set(0, cy - 0.84, tz);
+      cg.add(chord);
+      for (let sx = -9.0; sx <= 9.0; sx += 3.0) {
+        const st = new THREE.Mesh(strutGeo, darkIronMat);
+        st.position.set(sx, cy - 0.44, tz);
+        st.rotation.z = sx % 6 === 0 ? 0.52 : -0.52;
+        cg.add(st);
+      }
+    }
+
     const fluorSpots = [
       { x: -4.8, z: 6.2 },
       { x: 4.8, z: 6.2 },
@@ -436,8 +443,16 @@ export function buildWorldDetail(
       const h = new THREE.Mesh(housingGeo, darkIronMat);
       h.position.set(fs.x, cy - 0.42, fs.z);
       cg.add(h);
+      for (const ez of [-0.84, 0.84]) {
+        const cap = new THREE.Mesh(endCapGeo, tex.rustyMetal);
+        cap.position.set(fs.x, cy - 0.42, fs.z + ez);
+        cg.add(cap);
+        const dr = new THREE.Mesh(dropRodGeo, darkIronMat);
+        dr.position.set(fs.x, cy - 0.19, fs.z + ez * 0.72);
+        cg.add(dr);
+      }
       const t = new THREE.Mesh(tubeGeo, fluorMat);
-      t.position.set(fs.x, cy - 0.49, fs.z);
+      t.position.set(fs.x, cy - 0.5, fs.z);
       cg.add(t);
       if (enableHighDetail) {
         const wMat = trackMat(
@@ -566,8 +581,8 @@ export function buildWorldDetail(
   crtLight = crtHandles.light;
   crtScreenMat = crtHandles.screenMat;
 
-  // 7d) Overhead rotating crimson emergency lockdown beacon (activates in blackout & Round 5!)
-  const beaconHandles = buildEmergencyLockdownBeacon(root, darkIronMat, trackGeo, trackMat, trackTex);
+  // 7d) Compact riveted industrial emergency bulkhead strobe (activates in blackout & Round 5!)
+  const beaconHandles = buildEmergencyLockdownBeacon(root, darkIronMat, trackGeo, trackMat);
   emergencyBeaconPivot = beaconHandles.pivot;
   emergencyBeaconLight = beaconHandles.light;
   emergencyConeMat = beaconHandles.coneMat;
@@ -577,11 +592,7 @@ export function buildWorldDetail(
   buildHangingChains(root, darkIronMat, swayingChains, trackGeo);
   buildOuterHorrorHorizon(root, darkIronMat, smokePlumes, trackGeo, trackMat, trackTex);
 
-  // 7f) Unsettling fog-obscured humanoid Lurker silhouette controlled by HorrorDirector
-  const lurker = buildLurkerSilhouette(root, trackGeo, trackMat);
-  lurkerGroup = lurker.group;
-  lurkerBodyMat = lurker.bodyMat;
-  lurkerEyeMat = lurker.eyeMat;
+  // Primitive stickman lurker removed — keep update() parameter signature compatible with HorrorDirector
 
   // 8) ASYNC CC0 POLY HAVEN INDUSTRIAL HORROR PROPS (skip on Low preset for weak laptops!)
   if (enableHighDetail) {
@@ -657,19 +668,9 @@ export function buildWorldDetail(
         sp.mesh.rotation.z = worldTime * 0.04 + sp.phase;
       }
 
-      // 2e) Distant fog-obscured humanoid Lurker apparition (controlled by HorrorDirector)
-      if (lurkerGroup && lurkerBodyMat && lurkerEyeMat) {
-        if (silhouetteSlot >= 0 && silhouetteAlpha > 0.02) {
-          const slot = lurkerSlots[silhouetteSlot % lurkerSlots.length];
-          lurkerGroup.visible = true;
-          lurkerGroup.position.set(slot.x, 0, slot.z);
-          lurkerGroup.rotation.y = slot.ry + Math.sin(worldTime * 0.6) * 0.05;
-          lurkerBodyMat.opacity = silhouetteAlpha * 0.9;
-          lurkerEyeMat.opacity = silhouetteAlpha * 0.55;
-        } else {
-          lurkerGroup.visible = false;
-        }
-      }
+      // 2e) Placeholder stickman lurker removed cleanly
+      void silhouetteSlot;
+      void silhouetteAlpha;
 
       // 3) Pulsing emergency door beacons + distant smokestack aviation lights
       const redPulse = 0.55 + 0.45 * Math.sin(worldTime * 2.8);
@@ -1223,11 +1224,30 @@ function loadAndPlaceProps(
     { url: './models/props/prop_lamp_hanging.glb', targetHeight: 0.68, x: -6.5, y: 4.55, z: -3.2, rotY: 0.5 },
     { url: './models/props/prop_lamp_hanging.glb', targetHeight: 0.68, x: 6.5, y: 4.55, z: -3.2, rotY: -0.5 },
 
-    // Military ammo tins & vintage first-aid box grounded on crates / shelves near wall-buys!
+    // Military ammo tins & vintage first-aid box grounded on crates & POPULATING empty shelves!
     { url: './models/props/prop_med_box.glb', targetHeight: 0.32, x: -9.85, y: 0.88, z: -4.15, rotY: 0.9 },
-    { url: './models/props/prop_ammo_box.glb', targetHeight: 0.28, x: -10.18, y: 0.98, z: -2.3, rotY: 0.4 },
+    { url: './models/props/prop_ammo_box.glb', targetHeight: 0.28, x: -10.18, y: 0.56, z: -1.1, rotY: 0.25 },
+    { url: './models/props/prop_ammo_box.glb', targetHeight: 0.28, x: -10.18, y: 1.06, z: -0.5, rotY: -0.15 },
+    { url: './models/props/prop_jerrycan.glb', targetHeight: 0.42, x: -10.18, y: 1.56, z: -0.95, rotY: 1.35 },
     { url: './models/props/prop_ammo_box.glb', targetHeight: 0.28, x: 9.25, y: 0.92, z: -4.15, rotY: -0.5 },
-    { url: './models/props/prop_ammo_box.glb', targetHeight: 0.28, x: 10.18, y: 0.98, z: 4.8, rotY: 1.4 },
+    { url: './models/props/prop_ammo_box.glb', targetHeight: 0.28, x: 10.22, y: 0.56, z: 4.5, rotY: 1.4 },
+    { url: './models/props/prop_med_box.glb', targetHeight: 0.17, x: 10.22, y: 1.06, z: 4.95, rotY: Math.PI / 2 },
+    { url: './models/props/prop_ammo_box.glb', targetHeight: 0.28, x: 10.22, y: 1.56, z: 4.7, rotY: 0.9 },
+
+    // NEW REAL CC0 POLY HAVEN HEAVY INDUSTRIAL MACHINERY & MILITARY SUPPLY PROPS
+    // Portable diesel generator anchored cleanly beside Main Power disconnect panel (clears Rail Yard door!)
+    { url: './models/props/prop_generator.glb', targetHeight: 0.86, x: -1.95, y: 0, z: -5.96, rotY: 0.1, castShadow: true },
+    // Weathered olive-green military compressor along West bay wall
+    { url: './models/props/prop_compressor.glb', targetHeight: 1.18, x: -9.65, y: 0, z: 4.95, rotY: Math.PI / 2 - 0.18, castShadow: true },
+    // Heavy steel mechanic drawer tool chest along East bay wall
+    { url: './models/props/prop_tool_chest.glb', targetHeight: 1.05, x: 9.95, y: 0, z: 3.1, rotY: -Math.PI / 2, castShadow: true },
+    // Military supply crates grounding corner sightlines
+    { url: './models/props/prop_mil_crate.glb', targetHeight: 0.52, x: -7.9, y: 0, z: -5.85, rotY: 0.18, castShadow: true },
+    { url: './models/props/prop_mil_crate.glb', targetHeight: 0.52, x: 8.1, y: 0, z: -5.85, rotY: -0.25, castShadow: true },
+    { url: './models/props/prop_mil_crate.glb', targetHeight: 0.56, x: 12.6, y: 0, z: -20.8, rotY: 0.4 },
+    // Worn rubber tyres tucked against freight boxcar & Switchyard flanks
+    { url: './models/props/prop_tyre.glb', targetHeight: 0.72, x: -3.95, y: 0, z: -13.1, rotY: 0.4 },
+    { url: './models/props/prop_tyre.glb', targetHeight: 0.68, x: 15.6, y: 0, z: -13.5, rotY: 1.2 },
 
     // Fire extinguishers seated flush on the floor in front of both riveted H-beam column plinths
     { url: './models/props/prop_extinguisher.glb', targetHeight: 0.72, x: -4.8, y: 0, z: 3.22, rotY: 0.25, castShadow: true },
@@ -1337,29 +1357,21 @@ function buildHorrorGraffiti(
     );
   };
 
-  // 1) "DO NOT OPEN" hastily smeared beside the sealed West Rail Gate
+  // 1) Restrained faded quarantine stencil beside sealed gate (no cheesy Halloween blood-drip text!)
   const dontOpenMat = mkGraffiti(512, 256, (ctx) => {
-    ctx.save();
-    ctx.translate(256, 128);
-    ctx.rotate(-0.06);
-    ctx.fillStyle = 'rgba(138, 28, 22, 0.56)';
-    ctx.font = 'bold 68px "Oswald", "Arial Narrow", sans-serif';
+    ctx.strokeStyle = 'rgba(180, 170, 152, 0.28)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(48, 68, 416, 120);
+    ctx.fillStyle = 'rgba(188, 176, 158, 0.38)';
+    ctx.font = 'bold 46px "Oswald", "Arial Narrow", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('DO NOT OPEN', 0, -6);
-    ctx.fillStyle = 'rgba(92, 16, 14, 0.42)';
-    ctx.font = 'bold 28px ui-monospace, monospace';
-    ctx.fillText('THEY HEAR YOU', 0, 42);
-    // Thin vertical dried drip streaks
-    for (let i = 0; i < 11; i++) {
-      const dx = -175 + i * 35 + Math.sin(i * 2.3) * 8;
-      const dh = 18 + ((i * 29) % 52);
-      ctx.fillStyle = 'rgba(84, 14, 12, 0.34)';
-      ctx.fillRect(dx, 10, 4 + (i % 2) * 2, dh);
-    }
-    ctx.restore();
+    ctx.fillText('SECTOR 04 · SEALED', 256, 124);
+    ctx.fillStyle = 'rgba(156, 142, 126, 0.28)';
+    ctx.font = 'bold 22px ui-monospace, monospace';
+    ctx.fillText('BIO-CONTAINMENT PROTOCOL', 256, 162);
   });
-  const m1 = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.75, 0.88)), dontOpenMat);
-  m1.position.set(-1.55, 2.55, -6.61);
+  const m1 = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.65, 0.82)), dontOpenMat);
+  m1.position.set(0.58, 2.75, -6.61);
   root.add(m1);
 
   // 2) Desperate scratched tally marks flanking the South breach window
@@ -1508,8 +1520,7 @@ function buildEmergencyLockdownBeacon(
   root: THREE.Group,
   darkIronMat: THREE.Material,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
-  trackMat: <T extends THREE.Material>(m: T) => T,
-  trackTex: <T extends THREE.Texture>(t: T) => T
+  trackMat: <T extends THREE.Material>(m: T) => T
 ): {
   pivot: THREE.Group;
   light: THREE.PointLight;
@@ -1528,41 +1539,20 @@ function buildEmergencyLockdownBeacon(
   dome.position.z = 0.14;
   mount.add(dome);
 
-  // Soft additive radial sweep cones (1 draw call each, zero shadow overhead)
-  const gc = document.createElement('canvas');
-  gc.width = 64;
-  gc.height = 128;
-  const gctx = gc.getContext('2d')!;
-  const grad = gctx.createLinearGradient(0, 0, 0, 128);
-  grad.addColorStop(0, 'rgba(255,40,36,0.72)');
-  grad.addColorStop(0.55, 'rgba(220,24,20,0.20)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  gctx.fillStyle = grad;
-  gctx.fillRect(0, 0, 64, 128);
-  const coneTex = trackTex(new THREE.CanvasTexture(gc));
-  coneTex.colorSpace = THREE.SRGBColorSpace;
-
-  const coneMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      map: coneTex,
-      color: 0xff2a24,
-      transparent: true,
-      opacity: 0.04,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    })
-  );
+  // Soft compact industrial glow (no goofy giant floating red triangle cones!)
   const pivot = new THREE.Group();
   pivot.position.z = 0.2;
-  const coneGeo = trackGeo(new THREE.ConeGeometry(1.15, 4.8, 12, 1, true));
-  for (const dir of [-1, 1]) {
-    const cone = new THREE.Mesh(coneGeo, coneMat);
-    cone.rotation.z = dir * Math.PI * 0.42;
-    cone.position.x = dir * 2.4;
-    cone.position.y = -0.35;
-    pivot.add(cone);
-  }
+  const coneMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xdc2626,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+    })
+  );
+  const guardRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.16, 0.015, 6, 12)), darkIronMat);
+  guardRing.position.z = -0.02;
+  pivot.add(guardRing);
   mount.add(pivot);
 
   const light = new THREE.PointLight(0xdc2626, 2.5, 18, 1.5);
@@ -1655,58 +1645,4 @@ function buildOuterHorrorHorizon(
     root.add(m);
     smokePlumes.push({ mesh: m, baseY: o.y, phase: i * 2.4 });
   });
-}
-
-/**
- * Unsettling tall, thin fog-obscured humanoid apparition standing utterly still outside
- * inaccessible breach windows or deep in the Switchyard fog when triggered by HorrorDirector.
- */
-function buildLurkerSilhouette(
-  root: THREE.Group,
-  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
-  trackMat: <T extends THREE.Material>(m: T) => T
-): { group: THREE.Group; bodyMat: THREE.MeshBasicMaterial; eyeMat: THREE.MeshBasicMaterial } {
-  const group = new THREE.Group();
-  group.visible = false;
-
-  const bodyMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x05070a,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    })
-  );
-  const eyeMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xcbd5e1,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    })
-  );
-
-  // Unnaturally tall, gaunt proportions (2.15m) with slightly bowed head & dangling long arms
-  const torso = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.14, 0.92, 8)), bodyMat);
-  torso.position.y = 1.42;
-  group.add(torso);
-  const head = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.14, 8, 8)), bodyMat);
-  head.position.set(0, 2.02, 0.06);
-  head.scale.set(0.88, 1.12, 0.95);
-  group.add(head);
-  for (const sx of [-1, 1]) {
-    const leg = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.065, 0.05, 0.98, 6)), bodyMat);
-    leg.position.set(sx * 0.09, 0.49, 0);
-    group.add(leg);
-    const arm = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.032, 0.95, 6)), bodyMat);
-    arm.position.set(sx * 0.24, 1.32, 0.02);
-    arm.rotation.z = sx * 0.09;
-    group.add(arm);
-    const eye = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.018, 6, 6)), eyeMat);
-    eye.position.set(sx * 0.05, 2.04, 0.18);
-    group.add(eye);
-  }
-
-  root.add(group);
-  return { group, bodyMat, eyeMat };
 }

@@ -39,6 +39,7 @@ export class TextureFactory {
   public readonly trenchGround: THREE.MeshStandardMaterial;
   public readonly steelPlate: THREE.MeshStandardMaterial;
   public readonly rustyMetal: THREE.MeshStandardMaterial;
+  public readonly corrugatedIron: THREE.MeshStandardMaterial;
   public readonly boxcarMetal: THREE.MeshStandardMaterial;
   public readonly blastDoorMat: THREE.MeshStandardMaterial;
   public readonly woodPlankMat: THREE.MeshStandardMaterial;
@@ -139,6 +140,12 @@ export class TextureFactory {
       roughness: 0.78,
       metalness: 0.58,
     });
+    this.corrugatedIron = new THREE.MeshStandardMaterial({
+      map: steelTex,
+      color: 0x4b4e52,
+      roughness: 0.76,
+      metalness: 0.56,
+    });
     this.boxcarMetal = new THREE.MeshStandardMaterial({
       map: steelTex,
       color: 0x455449,
@@ -212,6 +219,7 @@ export class TextureFactory {
       this.trenchGround,
       this.steelPlate,
       this.rustyMetal,
+      this.corrugatedIron,
       this.boxcarMetal,
       this.blastDoorMat,
       this.woodPlankMat,
@@ -300,16 +308,17 @@ export class TextureFactory {
     };
 
     // Photoscanned CC0 Poly Haven bunker palette (real-world meter UVs applied by MapBuilder!)
-    loadSet('concrete_wall', this.concreteWall, 1.0, 1.0, 1.45, 0x8b929a);
-    loadSet('concrete_dark', this.darkConcreteWall, 1.0, 1.0, 1.35, 0x747c84);
-    loadSet('floor_worn', this.concreteFloor, 1.0, 1.0, 1.35, 0x9aa0a6);
-    loadSet('concrete_dark', this.ceilingMat, 1.0, 1.0, 0.95, 0x5c626a);
-    loadSet('brick_wall', this.brickWall, 1.0, 1.0, 1.45, 0xb89c92);
-    loadSet('steel_plate', this.steelPlate, 1.0, 1.0, 1.2, 0x7f8892);
-    loadSet('rusty_metal', this.rustyMetal, 1.0, 1.0, 1.35, 0xa89282);
-    loadSet('boxcar_metal', this.boxcarMetal, 1.0, 1.0, 1.3, 0x9fb0a2);
-    loadSet('wood_plank', this.woodPlankMat, 1.0, 1.0, 1.2, 0xb39a82);
-    loadSet('trench_mud', this.trenchGround, 1.0, 1.0, 1.35, 0x8d887c);
+    loadSet('concrete_wall', this.concreteWall, 1.0, 1.0, 1.65, 0x90959b);
+    loadSet('concrete_dark', this.darkConcreteWall, 1.0, 1.0, 1.5, 0x767c82);
+    loadSet('floor_worn', this.concreteFloor, 1.0, 1.0, 1.45, 0x989ca0);
+    loadSet('corrugated_iron', this.ceilingMat, 1.0, 1.0, 1.55, 0x6c7278);
+    loadSet('corrugated_iron', this.corrugatedIron, 1.0, 1.0, 1.65, 0x8d8882);
+    loadSet('brick_wall', this.brickWall, 1.0, 1.0, 1.65, 0xa28e85);
+    loadSet('steel_plate', this.steelPlate, 1.0, 1.0, 1.35, 0x7b828a);
+    loadSet('rusty_metal', this.rustyMetal, 1.0, 1.0, 1.45, 0x9e8c7e);
+    loadSet('boxcar_metal', this.boxcarMetal, 1.0, 1.0, 1.4, 0x8e9d91);
+    loadSet('wood_plank', this.woodPlankMat, 1.0, 1.0, 1.35, 0xa8927c);
+    loadSet('trench_mud', this.trenchGround, 1.0, 1.0, 1.5, 0x888378);
   }
 
   public makeWallBuyTexture(weaponId: WeaponId): THREE.CanvasTexture {
@@ -551,22 +560,53 @@ export class TextureFactory {
     return tex;
   }
 
-  public makeStencilSign(text: string, subtext = '', bg = '#1c1d1f', accent = '#d97706'): THREE.CanvasTexture {
+  public makeStencilSign(text: string, subtext = '', bg = '#1b1d20', accent = '#9ca3af'): THREE.CanvasTexture {
     const [c, ctx] = makeCanvas(512, 160);
-    ctx.fillStyle = bg;
+    // Weathered enameled steel plate (no loud glowing HTML borders!)
+    const g = ctx.createLinearGradient(0, 0, 0, 160);
+    g.addColorStop(0, bg);
+    g.addColorStop(1, '#101214');
+    ctx.fillStyle = g;
     ctx.fillRect(0, 0, 512, 160);
-    ctx.strokeStyle = accent;
+
+    // Subtle brushed grime streaks & chipped oxidized edge patina
+    for (let i = 0; i < 42; i++) {
+      ctx.fillStyle = hash(i, 3, 77) > 0.5 ? 'rgba(0,0,0,0.18)' : 'rgba(130,88,60,0.08)';
+      const gx = hash(i, 1, 77) * 512;
+      ctx.fillRect(gx, 0, 2 + hash(i, 2, 77) * 14, 160);
+    }
+    ctx.strokeStyle = 'rgba(20, 22, 24, 0.9)';
     ctx.lineWidth = 10;
-    ctx.strokeRect(8, 8, 496, 144);
-    ctx.fillStyle = '#e5e7eb';
-    ctx.font = 'bold 64px "Oswald", "Arial Narrow", sans-serif';
+    ctx.strokeRect(5, 5, 502, 150);
+    ctx.strokeStyle = 'rgba(180, 168, 150, 0.24)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(14, 14, 484, 132);
+
+    // Corner mounting rivets
+    for (const rx of [28, 484]) {
+      for (const ry of [28, 132]) {
+        ctx.fillStyle = '#0d0f11';
+        ctx.beginPath(); ctx.arc(rx, ry, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#52575e';
+        ctx.beginPath(); ctx.arc(rx - 1, ry - 1, 4.5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // Muted rusted accent bar along bottom only (zero arcade neon outline)
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = 0.62;
+    ctx.fillRect(14, 142, 484, 5);
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = '#d6d1c6';
+    ctx.font = 'bold 62px "Oswald", "Arial Narrow", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 256, subtext ? 66 : 82);
+    ctx.fillText(text, 256, subtext ? 62 : 80);
     if (subtext) {
-      ctx.fillStyle = accent;
-      ctx.font = 'bold 26px ui-monospace, monospace';
-      ctx.fillText(subtext, 256, 120);
+      ctx.fillStyle = '#a89f8d';
+      ctx.font = 'bold 24px ui-monospace, monospace';
+      ctx.fillText(subtext, 256, 114);
     }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -777,38 +817,52 @@ export class TextureFactory {
 
   private makeBlastDoorCanvas(): HTMLCanvasElement {
     const [c, ctx] = makeCanvas(512, 512);
-    ctx.fillStyle = '#3c4043';
-    ctx.fillRect(0, 0, 512, 512);
-    // Steel cross-beams
-    ctx.fillStyle = '#2a2d30';
-    ctx.fillRect(0, 0, 512, 48);
-    ctx.fillRect(0, 464, 512, 48);
-    ctx.fillRect(0, 232, 512, 48);
-    // Rivets
-    ctx.fillStyle = '#6b7280';
-    for (let x = 24; x < 512; x += 48) {
-      ctx.beginPath(); ctx.arc(x, 24, 6, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(x, 256, 6, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(x, 488, 6, 0, Math.PI * 2); ctx.fill();
+    // Horizontal corrugated roll-up industrial shutter slats with heavy grime
+    for (let y = 0; y < 512; y += 24) {
+      const g = ctx.createLinearGradient(0, y, 0, y + 24);
+      g.addColorStop(0, '#1e2124');
+      g.addColorStop(0.28, '#363a3e');
+      g.addColorStop(0.68, '#2b2f33');
+      g.addColorStop(1, '#141618');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, y, 512, 24);
     }
-    // Caution stripe across middle
+    // Vertical oxidized oil/rust streaks dripping down the shutter slats
+    for (let i = 0; i < 36; i++) {
+      const x = hash(i, 1, 88) * 512;
+      const h = 110 + hash(i, 2, 88) * 380;
+      const rg = ctx.createLinearGradient(x, 0, x, h);
+      rg.addColorStop(0, 'rgba(66, 36, 22, 0.36)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(x, 0, 5 + hash(i, 3, 88) * 14, h);
+    }
+    // Scratched weathered hazard stripe across bottom-third
     ctx.save();
-    ctx.beginPath(); ctx.rect(20, 320, 472, 64); ctx.clip();
-    ctx.fillStyle = '#d97706';
-    ctx.fillRect(20, 320, 472, 64);
-    ctx.fillStyle = '#18181b';
-    for (let x = -60; x < 540; x += 56) {
+    ctx.beginPath(); ctx.rect(0, 344, 512, 52); ctx.clip();
+    ctx.fillStyle = '#8a621c';
+    ctx.fillRect(0, 344, 512, 52);
+    ctx.fillStyle = '#17181a';
+    for (let x = -60; x < 540; x += 52) {
       ctx.beginPath();
-      ctx.moveTo(x, 320); ctx.lineTo(x + 28, 320);
-      ctx.lineTo(x - 10, 384); ctx.lineTo(x - 38, 384);
+      ctx.moveTo(x, 344); ctx.lineTo(x + 26, 344);
+      ctx.lineTo(x - 10, 396); ctx.lineTo(x - 36, 396);
       ctx.closePath(); ctx.fill();
     }
     ctx.restore();
-    // Stencil
-    ctx.fillStyle = '#e5e7eb';
-    ctx.font = 'bold 46px "Oswald", "Arial Narrow", sans-serif';
+    // Faded stenciled industrial bay mark
+    ctx.fillStyle = 'rgba(205, 198, 184, 0.56)';
+    ctx.font = 'bold 42px "Oswald", "Arial Narrow", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('LOCKED SECTOR', 256, 152);
+    ctx.fillText('SEALED · BAY 04', 256, 178);
+    ctx.font = 'bold 20px ui-monospace, monospace';
+    ctx.fillStyle = 'rgba(180, 170, 152, 0.42)';
+    ctx.fillText('AUTHORIZED PERSONNEL ONLY', 256, 220);
+    // Wear/scratches across lower steel
+    for (let i = 0; i < 65; i++) {
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillRect(hash(i, 4, 89) * 512, 330 + hash(i, 5, 89) * 180, 6 + hash(i, 6, 89) * 28, 2);
+    }
     return c;
   }
 
