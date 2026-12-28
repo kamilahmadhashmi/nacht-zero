@@ -16,13 +16,15 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TOPIC_PREFIX = 'nz-coop-v1/';
 const MAX_CLIENTS = 3;
 const JOIN_TIMEOUT_MS = 10000;
+const HOST_HEARTBEAT_MS = 2000;
+const HOST_TIMEOUT_MS = 7000;
 const RELAY_URLS = [
   'wss://broker.hivemq.com:8884/mqtt',
   'wss://broker.emqx.io:8084/mqtt',
 ];
 
 type RelayEnvelope =
-  | { f: string; k: 'join' | 'leave' }
+  | { f: string; k: 'join' | 'leave' | 'hb' }
   | { f: string; m: unknown };
 
 function randomToken(len: number): string {
@@ -50,6 +52,9 @@ export class CoopManager {
   private peers = new Set<string>();
   private joinTimer: number | null = null;
   private joinSendTimer: number | null = null;
+  private hbSendTimer: number | null = null;
+  private hbWatchTimer: number | null = null;
+  private lastHostSeenAt = 0;
   private hostConfirmed = false;
   public role: CoopRole = 'solo';
   public roomCode: string | null = null;
@@ -82,11 +87,13 @@ export class CoopManager {
     const relay = new MqttWsRelay({
       urls: RELAY_URLS,
       clientId: id,
+      keepAliveSec: 12,
       willTopic: `${base}/h`,
       willPayload: JSON.stringify({ f: id, k: 'leave' } satisfies RelayEnvelope),
       onOpen: () => {
         if (this.role !== 'host' || this.roomCode !== code) return;
         this.cb.onStatus(`Lobby ready — share code ${code}`, code, this.connectedCount, 'host');
+        this.startHostHeartbeat(relay, base, id);
       },
       onMessage: (topic, raw) => this.handleRelayMessage(topic, raw),
       onClose: (reason) => {
@@ -118,6 +125,7 @@ export class CoopManager {
     const relay = new MqttWsRelay({
       urls: RELAY_URLS,
       clientId: id,
+      keepAliveSec: 12,
       willTopic: `${base}/c/${id}`,
       willPayload: JSON.stringify({ f: id, k: 'leave' } satisfies RelayEnvelope),
       onOpen: () => {
@@ -163,6 +171,26 @@ export class CoopManager {
     this.relay = relay;
   }
 
+  private startHostHeartbeat(relay: MqttWsRelay, base: string, id: string): void {
+    if (this.hbSendTimer !== null) window.clearInterval(this.hbSendTimer);
+    this.hbSendTimer = window.setInterval(() => {
+      if (this.role !== 'host' || this.relay !== relay) return;
+      relay.publish(`${base}/h`, JSON.stringify({ f: id, k: 'hb' } satisfies RelayEnvelope));
+    }, HOST_HEARTBEAT_MS);
+  }
+
+  private startHostWatchdog(): void {
+    if (this.hbWatchTimer !== null) window.clearInterval(this.hbWatchTimer);
+    this.lastHostSeenAt = Date.now();
+    this.hbWatchTimer = window.setInterval(() => {
+      if (this.role !== 'client' || !this.hostConfirmed) return;
+      if (Date.now() - this.lastHostSeenAt > HOST_TIMEOUT_MS) {
+        this.disconnect();
+        this.cb.onHostDisconnect?.();
+      }
+    }, 1000);
+  }
+
   private clearTimers(): void {
     if (this.joinTimer !== null) {
       window.clearTimeout(this.joinTimer);
@@ -171,6 +199,14 @@ export class CoopManager {
     if (this.joinSendTimer !== null) {
       window.clearTimeout(this.joinSendTimer);
       this.joinSendTimer = null;
+    }
+    if (this.hbSendTimer !== null) {
+      window.clearInterval(this.hbSendTimer);
+      this.hbSendTimer = null;
+    }
+    if (this.hbWatchTimer !== null) {
+      window.clearInterval(this.hbWatchTimer);
+      this.hbWatchTimer = null;
     }
   }
 
@@ -189,8 +225,14 @@ export class CoopManager {
     const senderId = env.f;
     const base = this.baseTopic(this.roomCode);
 
-    // Control frames: join / leave
+    // Control frames: join / leave / hb (host heartbeat watchdog)
     if ('k' in env) {
+      if (env.k === 'hb') {
+        if (this.role === 'client' && (topic === `${base}/h` || senderId === this.hostPeerId)) {
+          this.lastHostSeenAt = Date.now();
+        }
+        return;
+      }
       if (env.k === 'join' && this.role === 'host') {
         if (!this.peers.has(senderId)) {
           if (this.peers.size >= MAX_CLIENTS) return;
@@ -225,10 +267,12 @@ export class CoopManager {
 
     // Track host identity on client's first host message (welcome / start / zsnap)
     if (this.role === 'client' && (topic === `${base}/h` || topic === `${base}/t/${this.localId}`)) {
+      this.lastHostSeenAt = Date.now();
       if (!this.hostConfirmed) {
         this.hostConfirmed = true;
         this.hostPeerId = senderId;
         this.clearTimers();
+        this.startHostWatchdog();
         this.peers.add(senderId);
         this.cb.onStatus(
           `Connected to squad ${this.roomCode} (${this.connectedCount}/4)`,

@@ -785,6 +785,145 @@ export class AudioEngine {
     });
   }
 
+  private lastZoneAcousticId = '';
+
+  /**
+   * Room-specific Google Resonance Audio + reverb shaping across all 8 facility zones.
+   * Keeps audio subtle and distinct (silence is part of the tension).
+   */
+  public setZoneAcoustics(zoneId: string): void {
+    if (!this.ctx || zoneId === this.lastZoneAcousticId) return;
+    this.lastZoneAcousticId = zoneId;
+    const isOutdoor = zoneId === 'yard' || zoneId === 'switchyard';
+    if (this.resonanceScene) {
+      const dims =
+        zoneId === 'boxcar'
+          ? { width: 7.8, height: 2.8, depth: 2.8 }
+          : zoneId === 'ward'
+            ? { width: 7.3, height: 4.8, depth: 6.1 }
+            : zoneId === 'admin'
+              ? { width: 7.3, height: 4.8, depth: 6.1 }
+              : zoneId === 'tunnel'
+                ? { width: 4.9, height: 3.4, depth: 11.5 }
+                : zoneId === 'chamber'
+                  ? { width: 6.5, height: 4.6, depth: 5.5 }
+                  : zoneId === 'power'
+                    ? { width: 8.4, height: 5.2, depth: 5.4 }
+                    : isOutdoor
+                      ? { width: 42, height: 18, depth: 26 }
+                      : { width: 23, height: 5.4, depth: 13.3 };
+      const mat =
+        zoneId === 'boxcar' || zoneId === 'tunnel'
+          ? { left: 'metal', right: 'metal', front: 'metal', back: 'metal', down: 'wood-panel', up: 'metal' }
+          : zoneId === 'ward'
+            ? { left: 'ceramic-tile', right: 'ceramic-tile', front: 'glass-thin', back: 'brick-bare', down: 'linoleum-on-concrete', up: 'concrete-block-coarse' }
+            : zoneId === 'admin'
+              ? { left: 'plaster-smooth', right: 'plaster-smooth', front: 'glass-thin', back: 'brick-bare', down: 'linoleum-on-concrete', up: 'acoustic-ceiling-tiles' }
+              : isOutdoor
+                ? { left: 'transparent', right: 'transparent', front: 'brick-bare', back: 'transparent', down: 'gravel', up: 'transparent' }
+                : { left: 'concrete-block-coarse', right: 'concrete-block-coarse', front: 'brick-bare', back: 'brick-bare', down: 'concrete-block-coarse', up: 'metal' };
+      try {
+        this.resonanceScene.setRoomProperties(dims, mat as unknown as Parameters<ResonanceAudio['setRoomProperties']>[1]);
+      } catch {
+        // Ignore if Resonance room props unavailable
+      }
+    }
+    const now = this.ctx.currentTime;
+    if (this.bunkerWetGain && this.outdoorWetGain) {
+      const bw =
+        zoneId === 'boxcar' ? 0.36 : zoneId === 'tunnel' ? 0.34 : zoneId === 'chamber' ? 0.32 : isOutdoor ? 0.06 : 0.26;
+      const ow = isOutdoor ? 0.28 : 0.04;
+      this.bunkerWetGain.gain.setTargetAtTime(bw, now, 0.35);
+      this.outdoorWetGain.gain.setTargetAtTime(ow, now, 0.35);
+    }
+  }
+
+  /** Heavy metallic thud and hydraulic rattle against a sealed blast door. */
+  public playDoorPressure(pos: { x: number; y: number; z: number }): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('doorPress', 1800)) return;
+    this.playBuffer('./audio/ambience/creepy_impact.ogg', { gain: 0.42, rate: 0.72 + Math.random() * 0.14, pos, refDist: 3.5, maxDist: 28, filterHz: 950 });
+    this.playBuffer('./audio/ambience/metal_creak.ogg', { gain: 0.28, rate: 0.85, pos, refDist: 3.0, maxDist: 24, filterHz: 1800 });
+  }
+
+  /** Dead facility PA carrier tone collapsing into filtered static burst. */
+  public playFailedIntercom(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('intercom', 4000)) return;
+    const now = this.ctx.currentTime;
+    const tone = this.ctx.createOscillator();
+    tone.type = 'sine';
+    tone.frequency.setValueAtTime(1040, now);
+    tone.frequency.exponentialRampToValueAtTime(890, now + 0.38);
+    const tg = this.ctx.createGain();
+    tg.gain.setValueAtTime(0.001, now);
+    tg.gain.linearRampToValueAtTime(0.06, now + 0.04);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+    tone.connect(tg).connect(this.sfxGain);
+    tone.start(now);
+    tone.stop(now + 0.58);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1750;
+    bp.Q.value = 3.2;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now + 0.2);
+    ng.gain.linearRampToValueAtTime(0.09, now + 0.35);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 1.65);
+    src.connect(bp).connect(ng).connect(this.sfxGain);
+    src.start(now + 0.2);
+    src.stop(now + 1.7);
+  }
+
+  /** Confined steel boxcar suspension shift & undercarriage scrape. */
+  public playFreightShift(pos: { x: number; y: number; z: number }): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('freightShift', 2200)) return;
+    this.playBuffer('./audio/ambience/metal_creak.ogg', { gain: 0.36, rate: 0.62, pos, refDist: 4, maxDist: 32, filterHz: 1100 });
+    this.playSubThump(42, 1.35, 0.26);
+  }
+
+  /** Metallic scraping/skittering directly beneath railway equipment. */
+  public playUndercarriageScrape(pos: { x: number; y: number; z: number }): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('underScrape', 2200)) return;
+    this.playBuffer('./audio/ambience/chains_creak.ogg', { gain: 0.30, rate: 1.18 + Math.random() * 0.2, pos, refDist: 3.0, maxDist: 24, filterHz: 2200 });
+  }
+
+  /** Staged 2.4s power restoration audio sequence (relay -> generator -> lights -> stabilize). */
+  public playPowerSequenceStep(step: 'switch' | 'relay' | 'generator' | 'lights' | 'stabilize'): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    const now = this.ctx.currentTime;
+    if (step === 'switch') {
+      this.playBuffer('./audio/foley/power_lever.ogg', { gain: 0.62, rate: 0.92 });
+    } else if (step === 'relay') {
+      this.playSubThump(120, 0.14, 0.18);
+      this.playBuffer('./audio/ambience/metal_creak.ogg', { gain: 0.22, rate: 1.65, filterHz: 2600 });
+    } else if (step === 'generator') {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(28, now);
+      osc.frequency.exponentialRampToValueAtTime(92, now + 0.9);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 260;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.16, now + 0.18);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 1.05);
+      osc.connect(lp).connect(g).connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 1.1);
+    } else if (step === 'lights') {
+      this.playBuffer('./audio/ambience/chains_creak.ogg', { gain: 0.14, rate: 1.8, filterHz: 3200 });
+    } else if (step === 'stabilize') {
+      this.playSubThump(58, 0.85, 0.16);
+    }
+  }
+
   public playThunder(distRatio = 0.5): void {
     if (!this.ctx || !this.ambienceGain || !this.noiseBuffer || this.tabHidden || this.isPaused) return;
     if (!this.canPlay('thunder', 2200)) return;

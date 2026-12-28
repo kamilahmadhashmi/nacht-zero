@@ -1,0 +1,1394 @@
+{
+  "summary": {
+    "count": 44,
+    "totalBytes": 21792184,
+    "imageBytes": 12243479,
+    "totalTriangles": 454600
+  },
+  "assets": [
+    {
+      "file": "public/models/pistol_2.glb",
+      "bytes": 1021156,
+      "imageBytes": 893019,
+      "imageSharePct": 87.5,
+      "triangles": 7119,
+      "primitives": 8,
+      "materials": 3,
+      "materialNames": [
+        "service_pistol",
+        "sight_metal",
+        "sight_bead"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/jpeg": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "LARGE_IMAGES",
+        "OVER_1MB"
+      ]
+    },
+    {
+      "file": "public/models/player_operator.glb",
+      "bytes": 705280,
+      "imageBytes": 310820,
+      "imageSharePct": 44.1,
+      "triangles": 22314,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "Material_1"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 24,
+      "animations": [
+        "run",
+        "walk"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_ammo_box.glb",
+      "bytes": 64468,
+      "imageBytes": 42002,
+      "imageSharePct": 65.2,
+      "triangles": 1751,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "ammo_box"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_barrel.glb",
+      "bytes": 115376,
+      "imageBytes": 101512,
+      "imageSharePct": 88.0,
+      "triangles": 952,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "Barrel_01"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_barrier.glb",
+      "bytes": 128916,
+      "imageBytes": 91908,
+      "imageSharePct": 71.3,
+      "triangles": 4866,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "concrete_road_barrier"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_cctv.glb",
+      "bytes": 108844,
+      "imageBytes": 54494,
+      "imageSharePct": 50.1,
+      "triangles": 5429,
+      "primitives": 2,
+      "materials": 2,
+      "materialNames": [
+        "security_camera_01",
+        "security_camera_01_glass"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_compressor.glb",
+      "bytes": 268012,
+      "imageBytes": 112886,
+      "imageSharePct": 42.1,
+      "triangles": 12843,
+      "primitives": 2,
+      "materials": 2,
+      "materialNames": [
+        "old_military_compressor",
+        "old_military_compressor_glass"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_crate.glb",
+      "bytes": 113420,
+      "imageBytes": 84190,
+      "imageSharePct": 74.2,
+      "triangles": 2958,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "wooden_crate_01"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_extinguisher.glb",
+      "bytes": 199920,
+      "imageBytes": 168474,
+      "imageSharePct": 84.3,
+      "triangles": 2576,
+      "primitives": 3,
+      "materials": 3,
+      "materialNames": [
+        "korean_fire_extinguisher_01_body",
+        "korean_fire_extinguisher_01_glass",
+        "korean_fire_extinguisher_01_paper"
+      ],
+      "images": 9,
+      "imageMimes": {
+        "image/webp": 9
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_filing_cabinet.glb",
+      "bytes": 131024,
+      "imageBytes": 41994,
+      "imageSharePct": 32.1,
+      "triangles": 9242,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "drawer_cabinet"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_floodlight.glb",
+      "bytes": 499440,
+      "imageBytes": 199562,
+      "imageSharePct": 40.0,
+      "triangles": 15831,
+      "primitives": 6,
+      "materials": 2,
+      "materialNames": [
+        "flood_lights",
+        "flood_lights_glass"
+      ],
+      "images": 7,
+      "imageMimes": {
+        "image/webp": 7
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_mesh_gpu_instancing",
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_materials_emissive_strength",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_generator.glb",
+      "bytes": 243364,
+      "imageBytes": 145834,
+      "imageSharePct": 59.9,
+      "triangles": 6609,
+      "primitives": 2,
+      "materials": 2,
+      "materialNames": [
+        "portable_generator",
+        "portable_generator_glass"
+      ],
+      "images": 4,
+      "imageMimes": {
+        "image/webp": 4
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_materials_specular",
+        "KHR_materials_transmission",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_hospital_bed.glb",
+      "bytes": 195412,
+      "imageBytes": 93626,
+      "imageSharePct": 47.9,
+      "triangles": 10531,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "old_bed_frame"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_jerrycan.glb",
+      "bytes": 148632,
+      "imageBytes": 118382,
+      "imageSharePct": 79.6,
+      "triangles": 2697,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "metal_jerrycan_green"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_lamp_hanging.glb",
+      "bytes": 171456,
+      "imageBytes": 121492,
+      "imageSharePct": 70.9,
+      "triangles": 3784,
+      "primitives": 2,
+      "materials": 2,
+      "materialNames": [
+        "hanging_industrial_lamp",
+        "hanging_industrial_lamp_glass"
+      ],
+      "images": 5,
+      "imageMimes": {
+        "image/webp": 5
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_materials_emissive_strength",
+        "KHR_materials_transmission",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_med_box.glb",
+      "bytes": 104112,
+      "imageBytes": 84650,
+      "imageSharePct": 81.3,
+      "triangles": 1487,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "medical_box"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_mil_crate.glb",
+      "bytes": 156804,
+      "imageBytes": 74524,
+      "imageSharePct": 47.5,
+      "triangles": 8380,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "military_crate_m_01"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_office_desk.glb",
+      "bytes": 78452,
+      "imageBytes": 49072,
+      "imageSharePct": 62.6,
+      "triangles": 2414,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "metal_office_desk"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_powerbox.glb",
+      "bytes": 171848,
+      "imageBytes": 72602,
+      "imageSharePct": 42.2,
+      "triangles": 7444,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "power_box_01"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_radio.glb",
+      "bytes": 414720,
+      "imageBytes": 246528,
+      "imageSharePct": 59.4,
+      "triangles": 12103,
+      "primitives": 2,
+      "materials": 2,
+      "materialNames": [
+        "vintage_radio_transceiver",
+        "vintage_radio_transceiver_accessories"
+      ],
+      "images": 6,
+      "imageMimes": {
+        "image/webp": 6
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_shelves.glb",
+      "bytes": 66896,
+      "imageBytes": 45174,
+      "imageSharePct": 67.5,
+      "triangles": 1738,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "steel_frame_shelves_01"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_tool_chest.glb",
+      "bytes": 132336,
+      "imageBytes": 77836,
+      "imageSharePct": 58.8,
+      "triangles": 4676,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "metal_tool_chest"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_tyre.glb",
+      "bytes": 103980,
+      "imageBytes": 93022,
+      "imageSharePct": 89.5,
+      "triangles": 756,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "old_tyre"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_welding_cart.glb",
+      "bytes": 142680,
+      "imageBytes": 77960,
+      "imageSharePct": 54.6,
+      "triangles": 5992,
+      "primitives": 2,
+      "materials": 2,
+      "materialNames": [
+        "portable_welding_cart",
+        "portable_welding_cart_glass"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/props/prop_wheelchair.glb",
+      "bytes": 167268,
+      "imageBytes": 94098,
+      "imageSharePct": 56.3,
+      "triangles": 6433,
+      "primitives": 1,
+      "materials": 1,
+      "materialNames": [
+        "lambert1"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/webp": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/rifle_1.glb",
+      "bytes": 983428,
+      "imageBytes": 766068,
+      "imageSharePct": 77.9,
+      "triangles": 14106,
+      "primitives": 8,
+      "materials": 3,
+      "materialNames": [
+        "own_ak_steel",
+        "sight_metal",
+        "sight_bead"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/jpeg": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "LARGE_IMAGES"
+      ]
+    },
+    {
+      "file": "public/models/rifle_2.glb",
+      "bytes": 2258580,
+      "imageBytes": 2124197,
+      "imageSharePct": 94.1,
+      "triangles": 8326,
+      "primitives": 9,
+      "materials": 6,
+      "materialNames": [
+        "bolt_action_rifle_7_62_accesories",
+        "bolt_action_rifle_7_62",
+        "scope_glass",
+        "scope_reticle",
+        "scope_rubber",
+        "scope_lip"
+      ],
+      "images": 6,
+      "imageMimes": {
+        "image/jpeg": 6
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "LARGE_IMAGES",
+        "OVER_1MB"
+      ]
+    },
+    {
+      "file": "public/models/shotgun_1.glb",
+      "bytes": 633188,
+      "imageBytes": 552487,
+      "imageSharePct": 87.3,
+      "triangles": 5794,
+      "primitives": 6,
+      "materials": 3,
+      "materialNames": [
+        "R870",
+        "sight_metal",
+        "sight_bead"
+      ],
+      "images": 4,
+      "imageMimes": {
+        "image/jpeg": 4
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "LARGE_IMAGES"
+      ]
+    },
+    {
+      "file": "public/models/shotgun_2.glb",
+      "bytes": 959644,
+      "imageBytes": 849440,
+      "imageSharePct": 88.5,
+      "triangles": 6498,
+      "primitives": 8,
+      "materials": 4,
+      "materialNames": [
+        "blinn1",
+        "fittings_steel",
+        "feed_cover",
+        "sight_bead"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/jpeg": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "LARGE_IMAGES"
+      ]
+    },
+    {
+      "file": "public/models/smg_1.glb",
+      "bytes": 1273684,
+      "imageBytes": 1091226,
+      "imageSharePct": 85.7,
+      "triangles": 9678,
+      "primitives": 8,
+      "materials": 4,
+      "materialNames": [
+        "smg_receiver",
+        "smg_furniture",
+        "sight_metal",
+        "sight_bead"
+      ],
+      "images": 6,
+      "imageMimes": {
+        "image/jpeg": 6
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": true,
+      "flags": [
+        "LARGE_IMAGES",
+        "OVER_1MB"
+      ]
+    },
+    {
+      "file": "public/models/smg_buzzsaw.glb",
+      "bytes": 961112,
+      "imageBytes": 672599,
+      "imageSharePct": 70.0,
+      "triangles": 17759,
+      "primitives": 6,
+      "materials": 5,
+      "materialNames": [
+        "aa12_receiver",
+        "aa12_polymer",
+        "aa12_steel",
+        "aa12_rail",
+        "part_blued"
+      ],
+      "images": 3,
+      "imageMimes": {
+        "image/jpeg": 3
+      },
+      "bones": 0,
+      "animations": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "LARGE_IMAGES"
+      ]
+    },
+    {
+      "file": "public/models/zombie_bloated.glb",
+      "bytes": 654344,
+      "imageBytes": 178522,
+      "imageSharePct": 27.3,
+      "triangles": 16991,
+      "primitives": 8,
+      "materials": 8,
+      "materialNames": [
+        "Skin_Green",
+        "Eye",
+        "Gum",
+        "Teeth",
+        "Hair_Brown",
+        "Tank_Grey",
+        "Boil",
+        "Shorts"
+      ],
+      "images": 9,
+      "imageMimes": {
+        "image/jpeg": 9
+      },
+      "bones": 66,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "Attack",
+        "Bite",
+        "Hit",
+        "Death",
+        "Scream"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "HIGH_MAT_COUNT"
+      ]
+    },
+    {
+      "file": "public/models/zombie_brute.glb",
+      "bytes": 729196,
+      "imageBytes": 279337,
+      "imageSharePct": 38.3,
+      "triangles": 14099,
+      "primitives": 8,
+      "materials": 8,
+      "materialNames": [
+        "Skin_Green",
+        "Eye",
+        "Gum",
+        "Teeth",
+        "Tank_Grey",
+        "Denim_Dark",
+        "Belt",
+        "Buckle"
+      ],
+      "images": 9,
+      "imageMimes": {
+        "image/jpeg": 9
+      },
+      "bones": 66,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "Attack",
+        "Bite",
+        "Hit",
+        "Death",
+        "Scream"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "HIGH_MAT_COUNT"
+      ]
+    },
+    {
+      "file": "public/models/zombie_crawler.glb",
+      "bytes": 698352,
+      "imageBytes": 270348,
+      "imageSharePct": 38.7,
+      "triangles": 16824,
+      "primitives": 8,
+      "materials": 8,
+      "materialNames": [
+        "Skin_Grey",
+        "Bone",
+        "Eye",
+        "Gum",
+        "Teeth",
+        "Hair_Grey",
+        "Denim_Dark",
+        "Tee_Dark"
+      ],
+      "images": 9,
+      "imageMimes": {
+        "image/jpeg": 9
+      },
+      "bones": 66,
+      "animations": [
+        "Idle",
+        "Crawl",
+        "Attack",
+        "Bite",
+        "Hit",
+        "Death"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "HIGH_MAT_COUNT"
+      ]
+    },
+    {
+      "file": "public/models/zombie_hound.glb",
+      "bytes": 457912,
+      "imageBytes": 118170,
+      "imageSharePct": 25.8,
+      "triangles": 14875,
+      "primitives": 4,
+      "materials": 4,
+      "materialNames": [
+        "Claw",
+        "Tooth",
+        "Skin_Wet",
+        "Tongue_Dark"
+      ],
+      "images": 2,
+      "imageMimes": {
+        "image/jpeg": 2
+      },
+      "bones": 43,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "Attack",
+        "Roar",
+        "Die"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_materials_clearcoat",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": []
+    },
+    {
+      "file": "public/models/zombie_nurse.glb",
+      "bytes": 753300,
+      "imageBytes": 178522,
+      "imageSharePct": 23.7,
+      "triangles": 22036,
+      "primitives": 9,
+      "materials": 9,
+      "materialNames": [
+        "Skin_Grey",
+        "Eye",
+        "Gum",
+        "Teeth",
+        "Hair_Dark",
+        "Tee_White",
+        "Scrub",
+        "Sole",
+        "Lace"
+      ],
+      "images": 9,
+      "imageMimes": {
+        "image/jpeg": 9
+      },
+      "bones": 66,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "Attack",
+        "Bite",
+        "Hit",
+        "Death",
+        "Scream"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "HIGH_MAT_COUNT"
+      ]
+    },
+    {
+      "file": "public/models/zombie_office.glb",
+      "bytes": 697020,
+      "imageBytes": 165451,
+      "imageSharePct": 23.7,
+      "triangles": 19742,
+      "primitives": 12,
+      "materials": 12,
+      "materialNames": [
+        "Skin_Pale",
+        "Eye",
+        "Gum",
+        "Teeth",
+        "Hair_Grey",
+        "Shirt_White",
+        "Lapel",
+        "Suit",
+        "Tie",
+        "Sole_Dark",
+        "Leather",
+        "Button"
+      ],
+      "images": 9,
+      "imageMimes": {
+        "image/jpeg": 9
+      },
+      "bones": 66,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "Attack",
+        "Bite",
+        "Hit",
+        "Death",
+        "Scream"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "HIGH_MAT_COUNT"
+      ]
+    },
+    {
+      "file": "public/models/zombie_prisoner.glb",
+      "bytes": 638812,
+      "imageBytes": 165451,
+      "imageSharePct": 25.9,
+      "triangles": 17145,
+      "primitives": 10,
+      "materials": 10,
+      "materialNames": [
+        "Skin_Pale",
+        "Eye",
+        "Gum",
+        "Teeth",
+        "Hair_Dark",
+        "Orange",
+        "Sneaker_Dark",
+        "Sole",
+        "Lace",
+        "Belt"
+      ],
+      "images": 9,
+      "imageMimes": {
+        "image/jpeg": 9
+      },
+      "bones": 66,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "Attack",
+        "Bite",
+        "Hit",
+        "Death",
+        "Scream"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "HIGH_MAT_COUNT"
+      ]
+    },
+    {
+      "file": "public/models/zombie_rotten.glb",
+      "bytes": 568800,
+      "imageBytes": 140118,
+      "imageSharePct": 24.6,
+      "triangles": 14475,
+      "primitives": 7,
+      "materials": 7,
+      "materialNames": [
+        "Skin_Grey",
+        "Bone",
+        "Eye",
+        "Gum",
+        "Teeth",
+        "Hair_Grey",
+        "Shorts"
+      ],
+      "images": 7,
+      "imageMimes": {
+        "image/jpeg": 7
+      },
+      "bones": 66,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "Attack",
+        "Bite",
+        "Hit",
+        "Death",
+        "Scream"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "HIGH_MAT_COUNT"
+      ]
+    },
+    {
+      "file": "public/models/zombie_runner.glb",
+      "bytes": 715052,
+      "imageBytes": 178522,
+      "imageSharePct": 25.0,
+      "triangles": 19473,
+      "primitives": 11,
+      "materials": 11,
+      "materialNames": [
+        "Skin_Green",
+        "Eye",
+        "Gum",
+        "Teeth",
+        "Hair_Dark",
+        "Stripe",
+        "Leggings",
+        "Sport_Top",
+        "Sneaker_Dark",
+        "Sole",
+        "Lace"
+      ],
+      "images": 9,
+      "imageMimes": {
+        "image/jpeg": 9
+      },
+      "bones": 66,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "Attack",
+        "Bite",
+        "Hit",
+        "Death",
+        "Scream"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "HIGH_MAT_COUNT"
+      ]
+    },
+    {
+      "file": "public/models/zombie_soldier.glb",
+      "bytes": 741836,
+      "imageBytes": 246589,
+      "imageSharePct": 33.2,
+      "triangles": 17386,
+      "primitives": 13,
+      "materials": 13,
+      "materialNames": [
+        "Skin_Brown",
+        "Eye",
+        "Gum",
+        "Teeth",
+        "Camo",
+        "Vest_Tan",
+        "Strap",
+        "Sole_Dark",
+        "Lace",
+        "Boot",
+        "Belt",
+        "Buckle",
+        "Helmet"
+      ],
+      "images": 9,
+      "imageMimes": {
+        "image/jpeg": 9
+      },
+      "bones": 66,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "Attack",
+        "Bite",
+        "Hit",
+        "Death",
+        "Scream"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "HIGH_MAT_COUNT"
+      ]
+    },
+    {
+      "file": "public/models/zombie_walker.glb",
+      "bytes": 777812,
+      "imageBytes": 264256,
+      "imageSharePct": 34.0,
+      "triangles": 17977,
+      "primitives": 11,
+      "materials": 11,
+      "materialNames": [
+        "Skin",
+        "Eye",
+        "Gum",
+        "Teeth",
+        "Hair_Dark",
+        "Shirt_Blue",
+        "Denim",
+        "Sneaker",
+        "Sole",
+        "Lace",
+        "Button"
+      ],
+      "images": 9,
+      "imageMimes": {
+        "image/jpeg": 9
+      },
+      "bones": 66,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "Attack",
+        "Bite",
+        "Hit",
+        "Death",
+        "Scream"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "HIGH_MAT_COUNT"
+      ]
+    },
+    {
+      "file": "public/models/zombie_woman.glb",
+      "bytes": 743844,
+      "imageBytes": 178522,
+      "imageSharePct": 24.0,
+      "triangles": 19359,
+      "primitives": 7,
+      "materials": 7,
+      "materialNames": [
+        "Skin_Grey",
+        "Eye",
+        "Gum",
+        "Teeth",
+        "Hair_Brown",
+        "Blouse",
+        "Skirt"
+      ],
+      "images": 9,
+      "imageMimes": {
+        "image/jpeg": 9
+      },
+      "bones": 66,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "Attack",
+        "Bite",
+        "Hit",
+        "Death",
+        "Scream"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "HIGH_MAT_COUNT"
+      ]
+    },
+    {
+      "file": "public/models/zombie_worker.glb",
+      "bytes": 892452,
+      "imageBytes": 327993,
+      "imageSharePct": 36.8,
+      "triangles": 21132,
+      "primitives": 15,
+      "materials": 15,
+      "materialNames": [
+        "Skin_Pale",
+        "Eye",
+        "Gum",
+        "Teeth",
+        "Hair_Brown",
+        "Denim",
+        "Tee_White",
+        "HiVis",
+        "Reflect",
+        "Sole_Dark",
+        "Lace",
+        "Boot",
+        "Belt",
+        "Buckle",
+        "Hat_Yellow"
+      ],
+      "images": 13,
+      "imageMimes": {
+        "image/jpeg": 13
+      },
+      "bones": 66,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Run",
+        "Attack",
+        "Bite",
+        "Hit",
+        "Death",
+        "Scream"
+      ],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "KHR_mesh_quantization"
+      ],
+      "hasTangents": false,
+      "flags": [
+        "HIGH_MAT_COUNT"
+      ]
+    }
+  ]
+}

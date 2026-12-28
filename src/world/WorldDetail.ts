@@ -1305,8 +1305,8 @@ function loadAndPlaceProps(
     // NEW REAL CC0 POLY HAVEN HEAVY INDUSTRIAL MACHINERY & MILITARY SUPPLY PROPS
     // Portable diesel generator anchored cleanly beside Main Power disconnect panel (clears Rail Yard door!)
     { url: './models/props/prop_generator.glb', targetHeight: 0.86, x: -1.95, y: 0, z: -5.96, rotY: 0.1, castShadow: true },
-    // Industrial gas welding cart inside Generator Hall opposite diesel generator!
-    { url: './models/props/prop_welding_cart.glb', targetHeight: 1.25, x: 2.15, y: 0, z: -5.6, rotY: -0.5, castShadow: true },
+    // Industrial gas welding cart inside Generator Hall right beside transformer!
+    { url: './models/props/prop_welding_cart.glb', targetHeight: 1.25, x: 2.75, y: 0, z: -5.55, rotY: -0.45, castShadow: true },
     // 03. QUARANTINE WARD: Abandoned rusty hospital bed & wheelchair right beside [H] medkit buy!
     { url: './models/props/prop_hospital_bed.glb', targetHeight: 0.92, x: -9.15, y: 0, z: -4.45, rotY: Math.PI / 2, castShadow: true },
     { url: './models/props/prop_wheelchair.glb', targetHeight: 0.94, x: -8.35, y: 0, z: -2.85, rotY: 0.65, castShadow: true },
@@ -1344,6 +1344,22 @@ function loadAndPlaceProps(
     { url: './models/props/prop_barrier.glb', targetHeight: 0.86, x: 15.3, y: 0, z: -16.8, rotY: -Math.PI / 2 },
     { url: './models/props/prop_barrier.glb', targetHeight: 0.86, x: -11.4, y: 0, z: -22.0, rotY: 0.1 },
     { url: './models/props/prop_barrier.glb', targetHeight: 0.86, x: 12.2, y: 0, z: -21.9, rotY: -0.08 },
+
+    // PROJECT DREADNOUGHT — ORIGINAL BLENDER 4.2.9 LTS BEVELED ARCHITECTURAL / RAILWAY / MEDICAL KITS!
+    // Quarantine Ward walk-through decontamination airlock arch framing the Ward doorway
+    { url: './models/kit/kit_decon_arch.glb', targetHeight: 3.18, x: -5.75, y: 0, z: -1.1, rotY: 0, castShadow: true },
+    // Draped vinyl isolation privacy curtains framing the Ward hospital bed from the side (clear sightlines!)
+    { url: './models/kit/kit_iso_curtain.glb', targetHeight: 2.85, x: -9.85, y: 0.25, z: -4.15, rotY: Math.PI / 2 },
+    { url: './models/kit/kit_iso_curtain.glb', targetHeight: 2.85, x: -8.35, y: 0.25, z: -5.85, rotY: 0.08 },
+    // Heavy industrial high-voltage transformers seated cleanly on solid wall (zero doorway overlap!)
+    { url: './models/kit/kit_transformer.glb', targetHeight: 2.15, x: 1.55, y: 0, z: -5.92, rotY: 0, castShadow: true },
+    { url: './models/kit/kit_transformer.glb', targetHeight: 2.28, x: 12.1, y: 0, z: -10.8, rotY: Math.PI / 2 },
+    // Cast-steel railway wheel bogies seated under the hollow Containment Boxcar
+    { url: './models/kit/kit_rail_bogie.glb', targetHeight: 0.78, x: -2.35, y: 0, z: -15.2, rotY: 0 },
+    { url: './models/kit/kit_rail_bogie.glb', targetHeight: 0.78, x: 2.35, y: 0, z: -15.2, rotY: 0 },
+    // Industrial exhaust ventilation fan housings mounted on Ward & Generator Hall north walls
+    { url: './models/kit/kit_vent_fan.glb', targetHeight: 1.48, x: -7.5, y: 3.35, z: -6.54, rotY: 0 },
+    { url: './models/kit/kit_vent_fan.glb', targetHeight: 1.56, x: 0.0, y: 3.92, z: -6.54, rotY: 0 },
   ];
 
   // Deduplicate downloads: each unique GLB fetched & normalized ONCE, then cloned cleanly!

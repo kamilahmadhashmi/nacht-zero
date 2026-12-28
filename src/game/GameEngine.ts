@@ -47,6 +47,7 @@ import {
 import type RAPIER_TYPES from '@dimforge/rapier3d-compat';
 import { createRealisticGrenadeGroup, disposeGrenadeAssets } from './GrenadeModel';
 import { HorrorDirector } from './HorrorDirector';
+import { updateZombieAnimController } from './ZombieAnimController';
 import { ParticleSystem } from './ParticleSystem';
 import { PhysicsWorld } from './PhysicsWorld';
 import { recordLeaderboardEntry } from './storage';
@@ -242,6 +243,9 @@ export class GameEngine {
   private devFlashlightEnabled = true;
   private devFogEnabled = true;
   private devFrameCount = 0;
+  private powerSeqActive = false;
+  private powerSeqTimer = 0;
+  private powerSeqStage = 0;
   private glitchPulse = 0;
   private groundFogGroup = new THREE.Group();
   private groundFogSheets: { mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number; speed: number; rotSpeed: number }[] = [];
@@ -982,12 +986,8 @@ export class GameEngine {
         return;
       }
       case 'power': {
-        if (!this.powerOn) {
-          this.powerOn = true;
-          this.builtMap.powerSwitch.statusMat.color.setHex(0x22c55e);
-          this.builtMap.powerSwitch.light.color.setHex(0x22c55e);
-          this.audio.playPowerOn();
-          this.pushPopup('POWER RESTORED', 'powerup', '#22c55e');
+        if (!this.powerOn && !this.powerSeqActive) {
+          this.beginPowerSequence();
         }
         return;
       }
@@ -1367,6 +1367,8 @@ export class GameEngine {
             onMachineryRumble: () => this.audio.playMachineryRumble(),
           }, this.apparitionSlots.length, slotIndex);
         },
+        triggerPowerSeq: () => this.beginPowerSequence(),
+        getZone: () => this.getCurrentZoneId(),
         diagnostics: () => assetLibrary.getDiagnostics(),
         stats: () => ({
           calls: this.pipeline.lastRenderCalls || this.renderer.info.render.calls,
@@ -2166,10 +2168,11 @@ export class GameEngine {
       }
     }
 
-    // Dynamic listener 3D HRTF transform & indoor/outdoor acoustic cross-fade
+    // Dynamic listener 3D HRTF transform, indoor/outdoor cross-fade & zone-specific acoustics
     const env = this.getSurfaceAt(this.px, this.pz);
     this.audio.setListenerTransform(this.px, this.py + this.eyeHeight, this.pz, this.yaw, this.pitch);
     this.audio.setEnvironment(env.isIndoor, this.powerOn);
+    this.audio.setZoneAcoustics(this.getCurrentZoneId());
 
     // Exhausted post-sprint breathing / calm ambient breathing
     if (this.stamina < 0.28) this.wasExhausted = true;
@@ -3526,24 +3529,27 @@ export class GameEngine {
       z.rig.root.scale.set(1, z.vaultScaleY, 1);
 
       if (z.rig.isGlb && z.rig.mixer) {
-        if (z.state === 'vaulting') {
-          if (z.archetype === 'crawler') playZombieAnim(z.rig, 'crawl');
-          else if (z.archetype === 'runner' || z.speed >= 2.8) playZombieAnim(z.rig, 'run');
-          else playZombieAnim(z.rig, 'walk');
-        } else if (z.state === 'breaking_window' || z.attackTimer > 0.65) {
-          playZombieAnim(z.rig, z.archetype === 'brute' ? 'bite' : 'attack');
-        } else if (z.archetype === 'crawler') {
-          playZombieAnim(z.rig, 'crawl');
-        } else if (z.archetype === 'runner' || z.speed >= 2.8) {
-          playZombieAnim(z.rig, 'run');
-        } else {
-          playZombieAnim(z.rig, 'walk');
-        }
-        // Distance-based animation mixer throttling (cuts skeletal skinning CPU on distant zombies!)
         const dzSq = (this.px - z.x) * (this.px - z.x) + (this.pz - z.z) * (this.pz - z.z);
-        if (dzSq < 225 || (this.devFrameCount + z.id) % 2 === 0) {
-          z.rig.mixer.update(dt * Math.max(0.85, z.speed / 2.3) * (dzSq < 225 ? 1 : 2));
-        }
+        const distToP = Math.sqrt(dzSq);
+        const baseSpd = computeZombieSpeed(this.round, DIFFICULTIES[this.settings.difficulty].speedMult);
+        const targetYawForAnim = z.state === 'vaulting' && z.windowRef ? Math.atan2(z.windowRef.spec.dirX, z.windowRef.spec.dirZ) : z.yaw;
+        const { telemetry } = updateZombieAnimController(z.rig, z.archetype, this.devFrameCount, {
+          dt,
+          speed: z.speed,
+          baseSpeed: baseSpd,
+          distToPlayer: distToP,
+          isAttacking: z.state === 'breaking_window' || z.attackTimer > 0.65,
+          isCrawling: z.archetype === 'crawler',
+          isVaulting: z.state === 'vaulting',
+          isDead: false,
+          staggerTimer: z.hitFlash,
+          targetYaw: targetYawForAnim,
+          currentYaw: z.yaw,
+          worldTime: this.worldTime,
+          seed: z.id,
+          inView: dzSq < 900,
+        });
+        void telemetry;
 
         // Layer additive climb/tuck bone pose onto Mixamo skeleton while vaulting the window!
         if (z.state === 'vaulting' && z.rig.vaultBones) {
@@ -3691,6 +3697,7 @@ export class GameEngine {
     // Decay explosion camera roll & drive subtle periodic horror power brownouts (Round 2+)
     this.explodeRoll = THREE.MathUtils.lerp(this.explodeRoll, 0, Math.min(1, dt * 7.5));
     this.powerDip = Math.max(0, this.powerDip - dt * 0.85);
+    this.updatePowerSequence(dt);
     if (this.phase === 'playing' && this.round >= 2 && this.worldTime >= this.nextBrownoutAt) {
       this.nextBrownoutAt = this.worldTime + 28 + Math.random() * 18;
       this.powerDip = Math.max(this.powerDip, 0.72);
@@ -3717,18 +3724,28 @@ export class GameEngine {
       if (!this.apparitionRig) {
         this.apparitionRig = createZombieRig('walker', this.currentMapId);
         playZombieAnim(this.apparitionRig, 'idle');
+        // Clone materials so shared zombie archetype materials remain completely untouched!
         this.apparitionRig.root.traverse((obj) => {
           if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
-            obj.material.color.setHex(0x1f262e);
-            obj.material.roughness = 0.85;
-            obj.material.emissive.setHex(0x3b4d63);
-            obj.material.emissiveIntensity = 0.52;
+            const isoMat = obj.material.clone();
+            isoMat.color.setHex(0x1f262e);
+            isoMat.roughness = 0.85;
+            isoMat.emissive.setHex(0x3b4d63);
+            isoMat.emissiveIntensity = 0.52;
+            isoMat.transparent = true;
+            isoMat.opacity = 0.0;
+            obj.material = isoMat;
           }
         });
         this.scene.add(this.apparitionRig.root);
       }
       const slot = this.apparitionSlots[silSlot % this.apparitionSlots.length];
       this.apparitionRig.root.visible = true;
+      this.apparitionRig.root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial && obj.material.transparent) {
+          obj.material.opacity = Math.min(0.86, silAlpha);
+        }
+      });
       this.apparitionRig.root.position.set(slot.x, 0, slot.z);
       this.apparitionRig.root.rotation.set(0, slot.ry + Math.sin(this.worldTime * 0.45) * 0.06, 0);
       this.apparitionRig.mixer?.update(dt * 0.55);
@@ -4008,12 +4025,8 @@ export class GameEngine {
         2.8,
         { id: 'power', label: 'ACTIVATE MAIN POWER', sublabel: 'ENABLES PERKS, FORGE & TRAPS', canAfford: true, key: 'E' },
         () => {
-          this.powerOn = true;
           this.coop.broadcast({ type: 'power' });
-          this.builtMap.powerSwitch.statusMat.color.setHex(0x22c55e);
-          this.builtMap.powerSwitch.light.color.setHex(0x22c55e);
-          this.audio.playPowerOn();
-          this.showBanner('POWER RESTORED', 'PERK MACHINES & FORGE ONLINE', 2.8);
+          this.beginPowerSequence();
         }
       );
     }
@@ -4546,6 +4559,65 @@ export class GameEngine {
     this.groundFogGroup.visible = true;
   }
 
+  private getCurrentZoneId(): string {
+    const zones = this.blueprint?.zones;
+    if (zones) {
+      for (const z of zones) {
+        if (this.px >= z.minX && this.px <= z.maxX && this.pz >= z.minZ && this.pz <= z.maxZ) {
+          return z.id;
+        }
+      }
+    }
+    return this.pz < -7.5 ? 'yard' : 'bay';
+  }
+
+  /**
+   * Staged 2.4s power restoration sequence (mechanical switch -> relay -> generator ->
+   * emergency circuits -> adjacent rooms -> main illumination -> stabilization).
+   */
+  private beginPowerSequence(): void {
+    if (this.powerOn || this.powerSeqActive) return;
+    this.powerSeqActive = true;
+    this.powerSeqTimer = 0;
+    this.powerSeqStage = 1;
+    this.audio.playPowerSequenceStep('switch');
+    this.builtMap.powerSwitch.statusMat.color.setHex(0xf59e0b);
+    this.builtMap.powerSwitch.light.color.setHex(0xf59e0b);
+    this.showBanner('POWER ENGAGING', 'GENERATOR SPINNING UP...', 2.4);
+  }
+
+  private updatePowerSequence(dt: number): void {
+    if (!this.powerSeqActive) return;
+    this.powerSeqTimer += dt;
+    const t = this.powerSeqTimer;
+    if (this.powerSeqStage === 1 && t >= 0.3) {
+      this.powerSeqStage = 2;
+      this.audio.playPowerSequenceStep('relay');
+    } else if (this.powerSeqStage === 2 && t >= 0.6) {
+      this.powerSeqStage = 3;
+      this.audio.playPowerSequenceStep('generator');
+      this.powerDip = 0.65;
+    } else if (this.powerSeqStage === 3 && t >= 1.0) {
+      this.powerSeqStage = 4;
+      this.audio.playPowerSequenceStep('lights');
+      this.powerDip = 0.38;
+    } else if (this.powerSeqStage === 4 && t >= 1.45) {
+      this.powerSeqStage = 5;
+      this.powerOn = true;
+      this.builtMap.powerSwitch.statusMat.color.setHex(0x22c55e);
+      this.builtMap.powerSwitch.light.color.setHex(0x22c55e);
+      this.audio.playPowerOn();
+      this.audio.setEnvironment(this.getSurfaceAt(this.px, this.pz).isIndoor, true);
+    } else if (this.powerSeqStage === 5 && t >= 2.4) {
+      this.powerSeqStage = 6;
+      this.powerSeqActive = false;
+      this.powerDip = 0;
+      this.audio.playPowerSequenceStep('stabilize');
+      this.showBanner('POWER RESTORED', 'PERK MACHINES & FORGE ONLINE', 2.4);
+      this.pushPopup('POWER RESTORED', 'powerup', '#22c55e');
+    }
+  }
+
   public dispose(): void {
     this.disposed = true;
     if (this.roundFlashTimer !== null) {
@@ -4564,6 +4636,16 @@ export class GameEngine {
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.clearDynamicEntities();
+    if (this.apparitionRig) {
+      this.scene.remove(this.apparitionRig.root);
+      this.apparitionRig.mixer?.stopAllAction();
+      this.apparitionRig.root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
+          obj.material.dispose();
+        }
+      });
+      this.apparitionRig = null;
+    }
     this.builtMap?.dispose();
     this.lightning?.dispose();
     let fogGeo: THREE.BufferGeometry | null = null;
