@@ -283,10 +283,22 @@
           <div class="field">
             <label for="set-gfx">Graphics Quality</label>
             <select id="set-gfx">
-              <option value="high">High (Shadows + Dust)</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low (Max FPS)</option>
+              <option value="auto">Auto (Recommended)</option>
+              <option value="high">High (Shadows + N8AO)</option>
+              <option value="medium">Balanced</option>
+              <option value="low">Compatibility (Max FPS)</option>
             </select>
+          </div>
+          <div class="field">
+            <label for="set-fpscap">Frame Rate Cap</label>
+            <select id="set-fpscap">
+              <option value="60">60 FPS (Cool &amp; Smooth)</option>
+              <option value="30">30 FPS (Battery Saver)</option>
+              <option value="uncapped">Uncapped (Monitor Refresh)</option>
+            </select>
+          </div>
+          <div class="field" style="display:flex;align-items:center;justify-content:flex-end;">
+            <button type="button" id="btn-reset-auto" class="btn-secondary" style="font-size:0.75rem;padding:0.4rem 0.75rem;">RESET TO AUTO</button>
           </div>
           <div class="field">
             <label for="set-style">Visual Style</label>

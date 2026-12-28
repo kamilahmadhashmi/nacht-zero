@@ -4,7 +4,9 @@ export type DifficultyId = 'recruit' | 'soldier' | 'nightmare';
 
 export type MapId = 'depot';
 
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
+
+export type FrameCap = '30' | '60' | 'uncapped';
 
 export type VisualStyle = 'ps2' | 'modern';
 
@@ -102,6 +104,7 @@ export interface GameSettings {
   musicVolume: number;
   muted: boolean;
   graphics: GraphicsQuality;
+  frameCap?: FrameCap;
   visualStyle: VisualStyle;
   showCrosshair: boolean;
   reducedMotion: boolean;

@@ -47,6 +47,7 @@ import {
 import type RAPIER_TYPES from '@dimforge/rapier3d-compat';
 import { createRealisticGrenadeGroup, disposeGrenadeAssets } from './GrenadeModel';
 import { HorrorDirector, type HorrorEventKind } from './HorrorDirector';
+import { AutoQualityGovernor, computeBudgetPixelRatio, resolveEffectiveTier, type ResolvedTier } from './AutoQuality';
 import { updateZombieAnimController } from './ZombieAnimController';
 import { ParticleSystem } from './ParticleSystem';
 import { PhysicsWorld } from './PhysicsWorld';
@@ -243,6 +244,12 @@ export class GameEngine {
   private devFlashlightEnabled = true;
   private devFogEnabled = true;
   private devFrameCount = 0;
+  private readonly autoQuality = new AutoQualityGovernor();
+  private effectiveTier: ResolvedTier = 'medium';
+  private frameCapAccum = 0;
+  private shadowUpdateAccum = 0;
+  private webglLost = false;
+  private contextLostEl: HTMLDivElement | null = null;
   private powerSeqActive = false;
   private powerSeqTimer = 0;
   private powerSeqStage = 0;
@@ -460,19 +467,28 @@ export class GameEngine {
     this.lightning = new LightningSystem(this.scene);
     this.lightning.setThunderCallback((distRatio) => this.audio.playThunder(distRatio));
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: settings.graphics !== 'low', powerPreference: 'high-performance' });
+    this.effectiveTier = resolveEffectiveTier(settings.graphics, this.autoQuality.tier);
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: this.effectiveTier === 'low',
+      powerPreference: 'high-performance',
+    });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
-    this.renderer.shadowMap.enabled = settings.graphics === 'high';
+    this.renderer.shadowMap.enabled = this.effectiveTier === 'high';
+    // Cache static moon shadows — re-render only on door/map changes or periodic ~1.2s refresh!
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.setAttribute('aria-label', 'NACHT ZERO 3D Game Viewport');
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onWebGLContextLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onWebGLContextRestored, false);
     container.appendChild(this.renderer.domElement);
 
-    this.pipeline = new RenderPipeline(this.renderer, this.scene, this.camera, settings.graphics, settings.visualStyle);
+    this.pipeline = new RenderPipeline(this.renderer, this.scene, this.camera, this.effectiveTier, settings.visualStyle);
     this.physics = new PhysicsWorld(this.scene);
     void this.physics.init();
     this.coop = new CoopManager({
@@ -1296,6 +1312,9 @@ export class GameEngine {
       programs: this.renderer.info.programs?.length ?? 0,
       sliding: this.slideTimer > 0,
       pipeline: this.settings.graphics,
+      effectiveTier: this.effectiveTier,
+      internalRes: [this.renderer.domElement.width, this.renderer.domElement.height],
+      frameCap: this.settings.frameCap ?? '60',
       powerMode: this.tabHidden ? 'hidden' : this.phase === 'menu' ? 'menu30' : this.phase === 'paused' || this.phase === 'gameover' ? 'idle' : 'active',
     });
 
@@ -1412,7 +1431,7 @@ export class GameEngine {
     // Cool moon directional key light casting crisp courtyard shadows
     const moon = new THREE.DirectionalLight(0x8bb6e8, 1.15);
     moon.position.set(16, 28, -22);
-    if (this.settings.graphics === 'high') {
+    if (this.effectiveTier === 'high') {
       moon.castShadow = true;
       moon.shadow.mapSize.set(1024, 1024);
       moon.shadow.camera.near = 4;
@@ -1426,16 +1445,17 @@ export class GameEngine {
     }
     this.scene.add(moon);
 
-    this.builtMap = buildMap(this.blueprint, this.texFactory, this.settings.graphics !== 'low');
+    this.builtMap = buildMap(this.blueprint, this.texFactory, this.effectiveTier !== 'low');
     bindHeightFogToObject(this.builtMap.root);
     this.scene.add(this.builtMap.root);
+    this.renderer.shadowMap.needsUpdate = true;
     this.lightning.reset(8.5);
     this.glitchPulse = 0;
     this.lightningFlash = 0;
 
     this.particles = new ParticleSystem(
       this.scene,
-      this.settings.graphics === 'low' ? 120 : 240,
+      this.effectiveTier === 'low' ? 120 : 240,
       this.texFactory.glowSpriteTex,
       this.texFactory.smokeSpriteTex
     );
@@ -1628,9 +1648,14 @@ export class GameEngine {
       next.muted
     );
     if (gfxChanged || styleChanged) {
+      if (next.graphics === 'auto' && gfxChanged) {
+        this.autoQuality.reset();
+      }
+      this.effectiveTier = resolveEffectiveTier(next.graphics, this.autoQuality.tier);
       this.applyGraphicsSettings();
-      this.pipeline.configure(next.graphics, next.visualStyle);
+      this.pipeline.configure(this.effectiveTier, next.visualStyle);
       this.resize();
+      this.renderer.shadowMap.needsUpdate = true;
     }
     this.needsStaticRender = true;
   }
@@ -1638,28 +1663,61 @@ export class GameEngine {
   private applyGraphicsSettings(): void {
     const isPs2 = this.settings.visualStyle === 'ps2';
     document.body.classList.toggle('ps2-mode', isPs2);
+    this.effectiveTier = resolveEffectiveTier(this.settings.graphics, this.autoQuality.tier);
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1280);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight || 720);
 
     let dpr: number;
     if (isPs2) {
-      // Authentic PS2 ~480p-540p internal fill-rate cap:
-      // Shades ~50%-75% fewer pixels on laptop displays -> cooler temps, higher FPS, softer CRT look!
-      const h = Math.max(1, this.container.clientHeight || window.innerHeight || 720);
-      const capH = this.settings.graphics === 'high' ? 540 : this.settings.graphics === 'medium' ? 460 : 380;
-      const maxScale = this.settings.graphics === 'high' ? 0.78 : this.settings.graphics === 'medium' ? 0.68 : 0.56;
+      // Authentic PS2 ~480p-540p internal fill-rate cap (huge laptop GPU savings!)
+      const capH = this.effectiveTier === 'high' ? 540 : this.effectiveTier === 'medium' ? 460 : 380;
+      const maxScale = this.effectiveTier === 'high' ? 0.78 : this.effectiveTier === 'medium' ? 0.68 : 0.56;
       dpr = Math.max(0.45, Math.min(maxScale, capH / h));
-      this.renderer.domElement.style.imageRendering = this.settings.graphics === 'low' ? 'pixelated' : 'auto';
+      this.renderer.domElement.style.imageRendering = this.effectiveTier === 'low' ? 'pixelated' : 'auto';
+    } else if (this.settings.graphics === 'auto') {
+      // Aspect-preserving pixel budget (1080p -> 900p -> 720p -> 600p -> 540p), zero double DPR!
+      dpr = computeBudgetPixelRatio(w, h, this.autoQuality.currentBudget.maxPixels, window.devicePixelRatio || 1, 1.5);
+      this.renderer.domElement.style.imageRendering = 'auto';
     } else {
       dpr =
-        this.settings.graphics === 'high'
-          ? Math.min(window.devicePixelRatio || 1, 2)
-          : this.settings.graphics === 'medium'
-            ? Math.min(window.devicePixelRatio || 1, 1.5)
+        this.effectiveTier === 'high'
+          ? Math.min(window.devicePixelRatio || 1, 1.5)
+          : this.effectiveTier === 'medium'
+            ? Math.min(window.devicePixelRatio || 1, 1.25)
             : 1;
       this.renderer.domElement.style.imageRendering = 'auto';
     }
     this.renderer.setPixelRatio(dpr);
-    this.renderer.shadowMap.enabled = this.settings.graphics === 'high';
+    this.renderer.shadowMap.enabled = this.effectiveTier === 'high';
+    if (this.effectiveTier === 'high') {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
   }
+
+  private onWebGLContextLost = (ev: Event): void => {
+    ev.preventDefault();
+    this.webglLost = true;
+    if (!this.contextLostEl) {
+      const el = document.createElement('div');
+      el.setAttribute('role', 'alert');
+      el.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(10,12,15,0.92);color:#e5e7eb;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;font-family:monospace;text-align:center;padding:24px;';
+      el.innerHTML = '<h2 style="margin:0;color:#ef4444;letter-spacing:0.12em;">GRAPHICS CONTEXT LOST</h2><p style="margin:0;max-width:420px;opacity:0.85;">Your GPU driver reset or ran out of memory. Waiting for automatic recovery, or reload to continue.</p><button id="nz-ctx-reload" style="padding:8px 18px;background:#ef4444;color:#fff;border:0;cursor:pointer;font-weight:bold;">RELOAD GAME</button>';
+      el.querySelector('#nz-ctx-reload')?.addEventListener('click', () => window.location.reload());
+      document.body.appendChild(el);
+      this.contextLostEl = el;
+    }
+  };
+
+  private onWebGLContextRestored = (): void => {
+    this.webglLost = false;
+    this.contextLostEl?.remove();
+    this.contextLostEl = null;
+    this.applyGraphicsSettings();
+    this.pipeline.configure(this.effectiveTier, this.settings.visualStyle);
+    this.resize();
+    this.renderer.shadowMap.needsUpdate = true;
+    this.needsStaticRender = true;
+  };
 
   public requestPointerLockSafe(): void {
     const el = this.renderer.domElement as HTMLCanvasElement & {
@@ -1808,12 +1866,26 @@ export class GameEngine {
   }
 
   private loop = (now: number): void => {
-    if (this.disposed || this.tabHidden) return;
+    if (this.disposed || this.tabHidden || this.webglLost) return;
     this.rafId = requestAnimationFrame(this.loop);
 
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
+    const cap = this.settings.frameCap ?? '60';
+    if (this.phase === 'playing' && cap !== 'uncapped') {
+      const targetInterval = cap === '30' ? 1 / 30 : 1 / 60;
+      this.frameCapAccum += rawDt;
+      if (this.frameCapAccum < targetInterval * 0.94) return;
+      const clampedStep = Math.min(0.05, Math.max(0.001, this.frameCapAccum));
+      this.frameCapAccum = 0;
+      rawDt > 0 ? this.tickFrame(clampedStep, rawDt) : this.tickFrame(0.016, 0.016);
+      return;
+    }
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
+    this.tickFrame(dt, rawDt);
+  };
+
+  private tickFrame(dt: number, rawDt: number): void {
 
     // Paused / Game Over: zero unnecessary simulation or GPU rendering once static frame is shown!
     if (this.phase === 'paused' || this.phase === 'gameover') {
@@ -1871,6 +1943,25 @@ export class GameEngine {
     this.devFrameCount++;
     if (assetLibrary.hasPendingWarm()) {
       assetLibrary.prewarmStep(this.renderer, this.scene, this.camera);
+    }
+    // Periodic static shadow refresh (1.2s cadence during active combat instead of every single frame!)
+    if (this.effectiveTier === 'high' && this.renderer.shadowMap.enabled) {
+      this.shadowUpdateAccum += dt;
+      if (this.shadowUpdateAccum >= 1.2) {
+        this.shadowUpdateAccum = 0;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
+    // Adaptive Auto quality governor (ignores loading, warming, hidden tabs, pause)
+    if (this.settings.graphics === 'auto' && this.phase === 'playing') {
+      const targetFps = this.settings.frameCap === '30' ? 30 : 60;
+      const ev = this.autoQuality.recordFrame(rawDt, targetFps, assetLibrary.hasPendingWarm());
+      if (ev.changed) {
+        this.effectiveTier = ev.tier;
+        this.applyGraphicsSettings();
+        this.pipeline.configure(ev.tier, this.settings.visualStyle);
+        this.resize();
+      }
     }
     this.updateAtmosphere(dt);
 
@@ -3730,7 +3821,7 @@ export class GameEngine {
       this.fogBlend,
       this.powerDip,
       this.particles,
-      this.settings.graphics !== 'low' && !this.settings.reducedMotion,
+      this.effectiveTier !== 'low' && !this.settings.reducedMotion,
       this.horrorDirector.state.blackout,
       this.horrorDirector.state.chainImpulse,
       this.horrorDirector.state.curtainGust
@@ -4554,7 +4645,7 @@ export class GameEngine {
     sharedGeo?.dispose();
     this.groundFogSheets = [];
     if (!this.groundFogMat) return;
-    const count = this.settings.graphics === 'low' ? 8 : this.settings.graphics === 'medium' ? 14 : 20;
+    const count = this.effectiveTier === 'low' ? 8 : this.effectiveTier === 'medium' ? 14 : 20;
     const { minX, maxX, minZ, maxZ } = this.blueprint.bounds;
     const geo = new THREE.PlaneGeometry(15, 15);
     for (let i = 0; i < count; i++) {
@@ -4682,6 +4773,10 @@ export class GameEngine {
     window.removeEventListener('contextmenu', this.onContextMenu);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onWebGLContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onWebGLContextRestored);
+    this.contextLostEl?.remove();
+    this.contextLostEl = null;
     this.clearDynamicEntities();
     if (this.apparitionRig) {
       this.scene.remove(this.apparitionRig.root);

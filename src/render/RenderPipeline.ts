@@ -18,6 +18,7 @@ import {
 import * as THREE from 'three';
 import type { GraphicsQuality, VisualStyle } from '../game/types';
 import { Ps2Effect } from './Ps2Effect';
+import type { ResolvedTier } from '../game/AutoQuality';
 
 export interface DreadFxState {
   fogBlend: number;
@@ -145,7 +146,7 @@ export class RenderPipeline {
   private sanitizePass: SanitizeHdrPass | null = null;
   private readonly chromaOffset = new THREE.Vector2(0, 0);
   private envRT: THREE.WebGLRenderTarget | null = null;
-  private quality: GraphicsQuality = 'high';
+  private quality: ResolvedTier = 'medium';
   private visualStyle: VisualStyle = 'ps2';
   private bypassPostFx = false;
   public lastRenderCalls = 0;
@@ -166,10 +167,10 @@ export class RenderPipeline {
     this.renderer.info.autoReset = false;
     this.scene = scene;
     this.camera = camera;
-    this.quality = quality;
+    this.quality = quality === 'auto' ? 'medium' : quality;
     this.visualStyle = visualStyle;
     this.setupEnvironmentMap();
-    this.configure(quality, visualStyle);
+    this.configure(this.quality, visualStyle);
   }
 
   private setupEnvironmentMap(): void {
@@ -212,11 +213,12 @@ export class RenderPipeline {
   }
 
   public configure(quality: GraphicsQuality, visualStyle: VisualStyle = this.visualStyle): void {
-    this.quality = quality;
+    const resolved: ResolvedTier = quality === 'auto' ? 'medium' : quality;
+    this.quality = resolved;
     this.visualStyle = visualStyle;
     this.disposeComposer();
 
-    if (quality === 'low') {
+    if (resolved === 'low') {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.22;
       return;
@@ -235,7 +237,7 @@ export class RenderPipeline {
     const w = Math.max(1, size.x);
     const h = Math.max(1, size.y);
 
-    if (quality === 'high') {
+    if (resolved === 'high') {
       // N8AO contact shadows (half-res, fast, accumulate=false to avoid ghosting/NaN feedback)
       try {
         const aoPass = new N8AOPostPass(this.scene, this.camera, w, h);
@@ -265,14 +267,14 @@ export class RenderPipeline {
     const bloom = new BloomEffect({
       mipmapBlur: true,
       luminanceThreshold: 1.38,
-      intensity: quality === 'high' ? 0.28 : 0.2,
+      intensity: resolved === 'high' ? 0.28 : 0.2,
       radius: 0.54,
     });
     this.bloom = bloom;
 
     const toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
 
-    if (quality === 'high') {
+    if (resolved === 'high') {
       const vignette = new VignetteEffect({ offset: 0.30, darkness: 0.68 });
       this.vignette = vignette;
       const noise = new NoiseEffect({ blendFunction: BlendFunction.SOFT_LIGHT, premultiply: false });

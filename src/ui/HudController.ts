@@ -212,6 +212,22 @@ export class HudController {
       this.cb.onSettingsChange(this.settings);
     });
 
+    const fpsCap = document.getElementById('set-fpscap') as HTMLSelectElement | null;
+    fpsCap?.addEventListener('change', () => {
+      this.settings.frameCap = fpsCap.value as '30' | '60' | 'uncapped';
+      saveSettings(this.settings);
+      this.cb.onSettingsChange(this.settings);
+    });
+
+    const resetAutoBtn = document.getElementById('btn-reset-auto') as HTMLButtonElement | null;
+    resetAutoBtn?.addEventListener('click', () => {
+      this.settings.graphics = 'auto';
+      this.settings.frameCap = '60';
+      saveSettings(this.settings);
+      this.syncSettingsInputs();
+      this.cb.onSettingsChange(this.settings);
+    });
+
     const styleSel = document.getElementById('set-style') as HTMLSelectElement | null;
     styleSel?.addEventListener('change', () => {
       this.settings.visualStyle = styleSel.value as VisualStyle;
@@ -256,6 +272,8 @@ export class HudController {
     setRange('set-amb', this.settings.ambienceVolume, (v) => `${Math.round(v * 100)}%`, 'val-amb');
     setRange('set-ui', this.settings.uiVolume, (v) => `${Math.round(v * 100)}%`, 'val-ui');
     (document.getElementById('set-gfx') as HTMLSelectElement).value = this.settings.graphics;
+    const fpsCap = document.getElementById('set-fpscap') as HTMLSelectElement | null;
+    if (fpsCap) fpsCap.value = this.settings.frameCap ?? '60';
     const styleSel = document.getElementById('set-style') as HTMLSelectElement | null;
     if (styleSel) styleSel.value = this.settings.visualStyle;
     (document.getElementById('set-mute') as HTMLInputElement).checked = this.settings.muted;

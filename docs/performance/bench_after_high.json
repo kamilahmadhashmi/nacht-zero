@@ -1,0 +1,74 @@
+{
+  "graphics": "high",
+  "style": "modern",
+  "viewport": [
+    1280,
+    720
+  ],
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "ready": true,
+  "coldReadyMs": 17871.8,
+  "clickToPlayMs": 7229.4,
+  "normalRoute": {
+    "samples": 26,
+    "p50": 2238.7,
+    "p95": 3614.6,
+    "p99": 3920.9,
+    "medianFps": 0.4,
+    "over50": 22,
+    "over100": 22,
+    "stats": {
+      "calls": 270,
+      "tris": 85285,
+      "geometries": 282,
+      "textures": 346,
+      "programs": 116
+    },
+    "internalRes": [
+      1258,
+      566
+    ]
+  },
+  "postFxOff": {
+    "samples": 10,
+    "p50": 3184,
+    "p95": 3336.6,
+    "p99": 3336.6,
+    "medianFps": 0.3,
+    "over50": 10,
+    "over100": 10,
+    "stats": {
+      "calls": 634,
+      "tris": 450196,
+      "geometries": 282,
+      "textures": 346,
+      "programs": 116
+    },
+    "internalRes": [
+      1258,
+      566
+    ]
+  },
+  "round5Horde": {
+    "samples": 12,
+    "p50": 4018.4,
+    "p95": 4247.7,
+    "p99": 4247.7,
+    "medianFps": 0.2,
+    "over50": 12,
+    "over100": 12,
+    "stats": {
+      "calls": 855,
+      "tris": 648553,
+      "geometries": 318,
+      "textures": 391,
+      "programs": 124
+    },
+    "internalRes": [
+      1258,
+      566
+    ]
+  },
+  "errors": [],
+  "label": "after_high"
+}
