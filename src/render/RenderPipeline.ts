@@ -147,6 +147,13 @@ export class RenderPipeline {
   private envRT: THREE.WebGLRenderTarget | null = null;
   private quality: GraphicsQuality = 'high';
   private visualStyle: VisualStyle = 'ps2';
+  private bypassPostFx = false;
+  public lastRenderCalls = 0;
+  public lastTriangles = 0;
+
+  public setPostFxBypass(bypass: boolean): void {
+    this.bypassPostFx = bypass;
+  }
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -156,6 +163,7 @@ export class RenderPipeline {
     visualStyle: VisualStyle = 'ps2'
   ) {
     this.renderer = renderer;
+    this.renderer.info.autoReset = false;
     this.scene = scene;
     this.camera = camera;
     this.quality = quality;
@@ -392,10 +400,15 @@ export class RenderPipeline {
   }
 
   public render(): void {
-    if (this.composer) {
+    this.renderer.info.reset();
+    if (this.composer && !this.bypassPostFx) {
       this.composer.render();
+      this.lastRenderCalls = this.renderer.info.render.calls;
+      this.lastTriangles = this.renderer.info.render.triangles;
     } else {
       this.renderer.render(this.scene, this.camera);
+      this.lastRenderCalls = this.renderer.info.render.calls;
+      this.lastTriangles = this.renderer.info.render.triangles;
     }
   }
 

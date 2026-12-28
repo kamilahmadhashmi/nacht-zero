@@ -4,7 +4,7 @@ import { GRENADE_COST, MEDKIT_COST, PACK_A_PUNCH_COST, PERKS } from '../game/con
 import type { AABB, DoorSpec, PerkStationSpec, WallBuySpec, WindowSpec } from '../game/types';
 import type { MapBlueprint } from './MapData';
 import type { TextureFactory } from './TextureFactory';
-import { applyWorldBoxUVs, applyWorldPlaneUVs, buildWorldDetail, type LivingWorldParticles } from './WorldDetail';
+import { applyWorldBoxUVs, applyWorldPlaneUVs, batchStaticMeshes, buildWorldDetail, type LivingWorldParticles } from './WorldDetail';
 
 // Attach `three-mesh-bvh` spatial acceleration once for ultra-fast bullet/wall raycasting
 const geoProto = THREE.BufferGeometry.prototype as unknown as {
@@ -896,9 +896,9 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
   const dustPoints = new THREE.Points(dustGeo, dustMat);
   root.add(dustPoints);
 
-  // 14) Keep exact static collision boxes for corner crates & invoke WorldDetail
+  // 14) Keep exact static collision box for exterior Switchyard crate & invoke WorldDetail
   // (real CC0 Poly Haven GLB barrels, crates, shelves, breaker boxes, lamps, CCTV, barriers!)
-  const crateSpots = [{ x: -9.2, z: -4.2 }, { x: 9.2, z: -4.2 }, { x: -12, z: -20 }];
+  const crateSpots = [{ x: -12, z: -20 }];
   for (const cs of crateSpots) {
     staticColliders.push({
       minX: cs.x - 0.58,
@@ -921,6 +921,13 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     trackMat,
     trackTex
   );
+
+  // Merge static opaque non-interactive meshes sharing the same material & shadow flag
+  // (keeps doors, window boards, mystery box, pack-a-punch, power switch, trap & bulletMeshes intact!)
+  const skipBatch = new Set<THREE.Object3D>([mbGroup, papGroup, psGroup, frameGroup, arcGroup, ...bulletMeshes]);
+  for (const d of doors) skipBatch.add(d.mesh);
+  for (const w of windows) for (const b of w.boards) skipBatch.add(b);
+  batchStaticMeshes(root, skipBatch);
 
   // Track rayTex/rayMat/winGlowMat/pap/dust/trap materials for clean map disposal
   ownedTextures.push(rayTex);

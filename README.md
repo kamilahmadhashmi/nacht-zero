@@ -315,6 +315,13 @@ Every added environment prop and photoscanned material in the **PROJECT NIGHTMAR
 | `prop_tool_chest.glb` (`metal_tool_chest`) | [polyhaven.com/a/metal_tool_chest](https://polyhaven.com/a/metal_tool_chest) | Yann Kervran, John Hutcheson | CC0 1.0 | Heavy steel mechanic drawer chest on East bay wall; simplified `0.35`, 512px WebP + meshopt (`129.2 KB`) |
 | `prop_tyre.glb` (`old_tyre`) | [polyhaven.com/a/old_tyre](https://polyhaven.com/a/old_tyre) | MP | CC0 1.0 | Worn rubber tyres beside freight boxcar & Switchyard flanks; simplified `0.25`, 512px WebP + meshopt (`101.5 KB`) |
 | `prop_mil_crate.glb` (`old_military_crate`) | [polyhaven.com/a/old_military_crate](https://polyhaven.com/a/old_military_crate) | Jack Mavar | CC0 1.0 | Olive military supply crates grounding corners & Switchyard; simplified `0.40`, 512px WebP + meshopt (`153.1 KB`) |
+| `prop_wheelchair.glb` (`wheelchair_01`) | [polyhaven.com/a/wheelchair_01](https://polyhaven.com/a/wheelchair_01) | Garreth Dean | CC0 1.0 | Abandoned wheelchair inside Quarantine Ward; simplified `0.16`, 512px WebP + meshopt (`163.3 KB`) |
+| `prop_hospital_bed.glb` (`old_bed_frame`) | [polyhaven.com/a/old_bed_frame](https://polyhaven.com/a/old_bed_frame) | Luca B | CC0 1.0 | Rusty institutional bed frame inside Quarantine Ward; simplified `0.22`, 512px WebP + meshopt (`190.8 KB`) |
+| `prop_office_desk.glb` (`metal_office_desk`) | [polyhaven.com/a/metal_office_desk](https://polyhaven.com/a/metal_office_desk) | Ulan Cabanilla | CC0 1.0 | Steel desk inside Dispatch Office; simplified `0.35`, 512px WebP + meshopt (`76.6 KB`) |
+| `prop_radio.glb` (`vintage_radio_transceiver`) | [polyhaven.com/a/vintage_radio_transceiver](https://polyhaven.com/a/vintage_radio_transceiver) | Mateusz Sadek | CC0 1.0 | Military radio transceiver on Dispatch desk; simplified `0.28`, 512px WebP + meshopt (`405.0 KB`) |
+| `prop_welding_cart.glb` (`portable_welding_cart`) | [polyhaven.com/a/portable_welding_cart](https://polyhaven.com/a/portable_welding_cart) | Georgii Gorbunov | CC0 1.0 | Welding cart inside Generator Hall; simplified `0.20`, 512px WebP + meshopt (`139.3 KB`) |
+| `prop_filing_cabinet.glb` (`drawer_cabinet`) | [polyhaven.com/a/drawer_cabinet](https://polyhaven.com/a/drawer_cabinet) | Ulan Cabanilla | CC0 1.0 | Metal filing cabinet inside Dispatch Office; simplified `0.35`, 512px WebP + meshopt (`128.0 KB`) |
+| `prop_floodlight.glb` (`flood_lights`) | [polyhaven.com/a/flood_lights](https://polyhaven.com/a/flood_lights) | James Ray Cock | CC0 1.0 | Portable maintenance floodlight in Ashen Switchyard; simplified `0.24`, 512px WebP + meshopt (`487.7 KB`) |
 
 ### CC0 1.0 Photoscanned PBR Textures (`public/textures/`)
 

@@ -115,10 +115,17 @@ export function playZombieAnim(rig: ZombieRig, desired: ZombieAnimState): void {
   if (desired === 'death' || desired === 'hit') {
     action.setLoop(THREE.LoopOnce, 1);
     action.clampWhenFinished = desired === 'death';
+    action.reset().fadeIn(0.14).play();
   } else {
     action.setLoop(THREE.LoopRepeat, Infinity);
+    action.reset();
+    // Desynchronize horde gait cycles so zombies never march in robotic lockstep!
+    if (desired === 'walk' || desired === 'run' || desired === 'crawl' || desired === 'idle') {
+      const dur = action.getClip().duration;
+      if (dur > 0.2) action.time = Math.random() * dur;
+    }
+    action.fadeIn(0.2).play();
   }
-  action.reset().fadeIn(0.16).play();
   rig.currentActionName = desired;
 }
 

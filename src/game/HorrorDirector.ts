@@ -95,7 +95,7 @@ export class HorrorDirector {
   }
 
   /** Triggers a specific horror event immediately (useful for Round-5 escalation or tests). */
-  public trigger(kind: HorrorEventKind, cb?: HorrorDirectorCallbacks, silhouetteSlotCount = 4): void {
+  public trigger(kind: HorrorEventKind, cb?: HorrorDirectorCallbacks, silhouetteSlotCount = 4, forceSlot?: number): void {
     this.activeKind = kind;
     this.lastKind = kind;
     this.elapsed = 0;
@@ -115,7 +115,10 @@ export class HorrorDirector {
         break;
       case 'window_silhouette':
         this.duration = 4.2 + this.rng() * 2.6;
-        this.state.silhouetteSlot = Math.floor(this.rng() * Math.max(1, silhouetteSlotCount));
+        this.state.silhouetteSlot =
+          forceSlot !== undefined
+            ? Math.max(0, Math.min(Math.max(0, silhouetteSlotCount - 1), forceSlot))
+            : Math.floor(this.rng() * Math.max(1, silhouetteSlotCount));
         break;
       case 'behind_step':
         this.duration = 2.6;

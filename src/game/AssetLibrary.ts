@@ -57,8 +57,24 @@ export class AssetLibrary {
   private operatorAsset: LoadedZombieAsset | null = null;
   private readonly papMatCache = new Map<number, THREE.MeshStandardMaterial>();
   private readonly warmQueue: THREE.Object3D[] = [];
+  private readonly failedUrls: string[] = [];
   private loadPromise: Promise<void> | null = null;
   public ready = false;
+
+  public getDiagnostics() {
+    const zombies: Record<string, string[]> = {};
+    for (const [k, v] of this.zombieAssets) {
+      zombies[k] = v.clips.map((c) => c.name);
+    }
+    return {
+      ready: this.ready,
+      operatorLoaded: this.operatorAsset !== null,
+      weaponKeys: Array.from(this.weaponAssets.keys()),
+      zombieClips: zombies,
+      failedUrls: [...this.failedUrls],
+      pendingWarm: this.warmQueue.length,
+    };
+  }
 
   public hasPendingWarm(): boolean {
     return this.warmQueue.length > 0;
@@ -144,6 +160,7 @@ export class AssetLibrary {
             this.prepareWeapon(e.key, gltf, e.targetSize);
           }
         } catch (err) {
+          this.failedUrls.push(e.url);
           console.warn(`[AssetLibrary] Failed to load ${e.url}:`, err);
         } finally {
           done++;

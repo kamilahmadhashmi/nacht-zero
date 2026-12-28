@@ -232,6 +232,16 @@ export class GameEngine {
   private lightning!: LightningSystem;
   private lightningFlash = 0;
   private readonly horrorDirector = new HorrorDirector();
+  private apparitionRig: ZombieRig | null = null;
+  private apparitionSlots = [
+    { x: 0, z: 13.6, ry: Math.PI },       // Outside South breach window
+    { x: -13.6, z: 2.0, ry: Math.PI / 2 }, // Outside West breach window
+    { x: 13.6, z: 2.0, ry: -Math.PI / 2 }, // Outside East breach window
+    { x: 0.1, z: -15.35, ry: 0 },          // Standing eerily inside open Containment Boxcar doorway!
+  ];
+  private devFlashlightEnabled = true;
+  private devFogEnabled = true;
+  private devFrameCount = 0;
   private glitchPulse = 0;
   private groundFogGroup = new THREE.Group();
   private groundFogSheets: { mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number; speed: number; rotSpeed: number }[] = [];
@@ -1278,12 +1288,95 @@ export class GameEngine {
       powerOn: this.powerOn,
       perks: Array.from(this.perks),
       fps: this.currentFps,
-      drawCalls: this.renderer.info.render.calls,
-      triangles: this.renderer.info.render.triangles,
+      drawCalls: this.pipeline.lastRenderCalls || this.renderer.info.render.calls,
+      triangles: this.pipeline.lastTriangles || this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      programs: this.renderer.info.programs?.length ?? 0,
       sliding: this.slideTimer > 0,
       pipeline: this.settings.graphics,
       powerMode: this.tabHidden ? 'hidden' : this.phase === 'menu' ? 'menu30' : this.phase === 'paused' || this.phase === 'gameover' ? 'idle' : 'active',
     });
+
+    // Development / local inspection tools ONLY (never exposed on live production hostnames!)
+    const isLocalHost =
+      window.location.hostname === '127.0.0.1' ||
+      window.location.hostname === 'localhost' ||
+      Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
+    if (isLocalHost) {
+      (window as unknown as Record<string, unknown>).__NZ_DEV__ = {
+        teleport: (x: number, z: number, yaw?: number, pitch?: number) => {
+          this.px = x;
+          this.pz = z;
+          this.py = 0;
+          if (yaw !== undefined) this.yaw = yaw;
+          if (pitch !== undefined) this.pitch = pitch;
+          this.camera.position.set(this.px, this.eyeHeight, this.pz);
+          this.camera.rotation.set(this.pitch, this.yaw, 0);
+          this.needsStaticRender = true;
+        },
+        openAllDoors: () => {
+          for (const d of this.builtMap.doors) {
+            d.opened = true;
+            d.openProgress = 1;
+            d.mesh.position.y = d.baseY + d.spec.height + 0.8;
+            if (d.spec.kind === 'debris') d.mesh.visible = false;
+          }
+          this.refreshDoorPathfinding();
+        },
+        setRound: (n: number) => this.startRound(Math.max(1, Math.floor(n))),
+        setPower: (on: boolean) => {
+          this.powerOn = on;
+          this.builtMap.powerSwitch.statusMat.color.setHex(on ? 0x22c55e : 0xef4444);
+          this.builtMap.powerSwitch.light.color.setHex(on ? 0x22c55e : 0xef4444);
+          this.audio.setEnvironment(true, on);
+        },
+        setFlashlight: (on: boolean) => {
+          this.devFlashlightEnabled = on;
+        },
+        setFog: (on: boolean) => {
+          this.devFogEnabled = on;
+          if (this.scene.fog instanceof THREE.FogExp2 && !on) this.scene.fog.density = 0;
+          this.groundFogGroup.visible = on;
+        },
+        setPostFx: (on: boolean) => {
+          this.pipeline.setPostFxBypass(!on);
+        },
+        spawn: (archetype: ZombieArchetype, x?: number, z?: number) => {
+          this.spawnZombie();
+          const last = this.zombies[this.zombies.length - 1];
+          if (last) {
+            if (last.archetype !== archetype) {
+              this.disposeZombieRig(last);
+              last.archetype = archetype;
+              last.rig = createZombieRig(archetype, this.currentMapId);
+              this.scene.add(last.rig.root);
+            }
+            if (x !== undefined && z !== undefined) {
+              last.x = x; last.z = z; last.y = 0;
+              last.state = 'chasing';
+              last.windowRef = null;
+              last.rig.root.position.set(x, 0, z);
+            }
+          }
+        },
+        triggerEvent: (kind: 'blackout' | 'fog_surge' | 'window_silhouette' | 'behind_step' | 'dead_silence' | 'machinery_groan', slotIndex?: number) => {
+          this.horrorDirector.trigger(kind, {
+            onPowerFail: (isOff) => this.audio.playPowerFail(isOff),
+            onBehindCue: () => this.audio.playBehindCue(this.px, this.pz, this.yaw),
+            onMachineryRumble: () => this.audio.playMachineryRumble(),
+          }, this.apparitionSlots.length, slotIndex);
+        },
+        diagnostics: () => assetLibrary.getDiagnostics(),
+        stats: () => ({
+          calls: this.pipeline.lastRenderCalls || this.renderer.info.render.calls,
+          tris: this.pipeline.lastTriangles || this.renderer.info.render.triangles,
+          geometries: this.renderer.info.memory.geometries,
+          textures: this.renderer.info.memory.textures,
+          programs: this.renderer.info.programs?.length ?? 0,
+        }),
+      };
+    }
   }
 
   private get activeWeapon(): WeaponInstance | null {
@@ -1775,6 +1868,7 @@ export class GameEngine {
     }
 
     this.worldTime += dt;
+    this.devFrameCount++;
     if (assetLibrary.hasPendingWarm()) {
       assetLibrary.prewarmStep(this.renderer, this.scene, this.camera);
     }
@@ -1908,8 +2002,12 @@ export class GameEngine {
       }
       const normalDensity = getLevelFogDensity(this.blueprint.fogDensity, 1) * 1.12;
       const surgeDensity = getLevelFogDensity(this.blueprint.fogDensity, 5);
-      const targetDensity = THREE.MathUtils.lerp(normalDensity, surgeDensity, Math.min(1, this.fogBlend + hd.eventFog * 0.65));
-      this.scene.fog.density = THREE.MathUtils.lerp(this.scene.fog.density, targetDensity, Math.min(1, dt * 1.4));
+      const targetDensity = this.devFogEnabled
+        ? THREE.MathUtils.lerp(normalDensity, surgeDensity, Math.min(1, this.fogBlend + hd.eventFog * 0.65))
+        : 0;
+      this.scene.fog.density = this.devFogEnabled
+        ? THREE.MathUtils.lerp(this.scene.fog.density, targetDensity, Math.min(1, dt * 1.4))
+        : 0;
     }
     if (this.ambientLight) {
       const blkMult = 1 - hd.blackout * 0.68;
@@ -1935,7 +2033,9 @@ export class GameEngine {
     }
     if (this.headlamp) {
       const flick = 1 - hd.flashlightFlicker * 0.78;
-      this.headlamp.intensity = 14 * THREE.MathUtils.lerp(1.0, 1.25, this.fogBlend) * (1 + hd.blackout * 0.18) * flick;
+      this.headlamp.intensity = this.devFlashlightEnabled
+        ? 14 * THREE.MathUtils.lerp(1.0, 1.25, this.fogBlend) * (1 + hd.blackout * 0.18) * flick
+        : 0;
       this.headlamp.distance = THREE.MathUtils.lerp(24, 17, Math.min(1, this.fogBlend + hd.eventFog * 0.5));
       if (!this.settings.reducedMotion && this.phase === 'playing') {
         this.headlamp.target.position.x = Math.sin(this.worldTime * 0.9) * 0.18;
@@ -3411,7 +3511,12 @@ export class GameEngine {
           z.x = nx;
           z.z = nz;
         }
-        z.yaw = Math.atan2(targetDirX, targetDirZ);
+        // Weighted natural turn rate toward heading (no instant robotic 180° snaps!)
+        const desiredYaw = Math.atan2(targetDirX, targetDirZ);
+        let dYaw = desiredYaw - z.yaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        z.yaw += dYaw * Math.min(1, dt * (z.archetype === 'hound' ? 11.5 : 6.8));
       }
 
       // Update skeletal GLB AnimationMixer OR procedural limb animation!
@@ -3434,7 +3539,11 @@ export class GameEngine {
         } else {
           playZombieAnim(z.rig, 'walk');
         }
-        z.rig.mixer.update(dt * Math.max(0.85, z.speed / 2.3));
+        // Distance-based animation mixer throttling (cuts skeletal skinning CPU on distant zombies!)
+        const dzSq = (this.px - z.x) * (this.px - z.x) + (this.pz - z.z) * (this.pz - z.z);
+        if (dzSq < 225 || (this.devFrameCount + z.id) % 2 === 0) {
+          z.rig.mixer.update(dt * Math.max(0.85, z.speed / 2.3) * (dzSq < 225 ? 1 : 2));
+        }
 
         // Layer additive climb/tuck bone pose onto Mixamo skeleton while vaulting the window!
         if (z.state === 'vaulting' && z.rig.vaultBones) {
@@ -3587,7 +3696,7 @@ export class GameEngine {
       this.powerDip = Math.max(this.powerDip, 0.72);
     }
 
-    // Living industrial world animations (swaying cables/chains, flicker, rotating crimson beacon, drips, lurker)
+    // Living industrial world animations (swaying cables/chains, flicker, beacon, drips)
     this.builtMap.updateDetail(
       dt,
       this.worldTime,
@@ -3600,6 +3709,32 @@ export class GameEngine {
       this.horrorDirector.state.silhouetteSlot,
       this.horrorDirector.state.silhouetteAlpha
     );
+
+    // REAL rigged GLB horror apparition behind wired-glass/windows or inside open Containment Boxcar doorway!
+    const silSlot = this.horrorDirector.state.silhouetteSlot;
+    const silAlpha = this.horrorDirector.state.silhouetteAlpha;
+    if (silSlot >= 0 && silAlpha > 0.05 && assetLibrary.ready) {
+      if (!this.apparitionRig) {
+        this.apparitionRig = createZombieRig('walker', this.currentMapId);
+        playZombieAnim(this.apparitionRig, 'idle');
+        this.apparitionRig.root.traverse((obj) => {
+          if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+            obj.material.color.setHex(0x1f262e);
+            obj.material.roughness = 0.85;
+            obj.material.emissive.setHex(0x3b4d63);
+            obj.material.emissiveIntensity = 0.52;
+          }
+        });
+        this.scene.add(this.apparitionRig.root);
+      }
+      const slot = this.apparitionSlots[silSlot % this.apparitionSlots.length];
+      this.apparitionRig.root.visible = true;
+      this.apparitionRig.root.position.set(slot.x, 0, slot.z);
+      this.apparitionRig.root.rotation.set(0, slot.ry + Math.sin(this.worldTime * 0.45) * 0.06, 0);
+      this.apparitionRig.mixer?.update(dt * 0.55);
+    } else if (this.apparitionRig) {
+      this.apparitionRig.root.visible = false;
+    }
 
     // Power Switch lever animation
     const targetLever = this.powerOn ? -0.65 : 0.65;
