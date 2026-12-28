@@ -46,7 +46,7 @@ import {
 } from '../net/CoopProtocol';
 import type RAPIER_TYPES from '@dimforge/rapier3d-compat';
 import { createRealisticGrenadeGroup, disposeGrenadeAssets } from './GrenadeModel';
-import { HorrorDirector } from './HorrorDirector';
+import { HorrorDirector, type HorrorEventKind } from './HorrorDirector';
 import { updateZombieAnimController } from './ZombieAnimController';
 import { ParticleSystem } from './ParticleSystem';
 import { PhysicsWorld } from './PhysicsWorld';
@@ -246,6 +246,7 @@ export class GameEngine {
   private powerSeqActive = false;
   private powerSeqTimer = 0;
   private powerSeqStage = 0;
+  private timeSinceCombatSec = 6;
   private glitchPulse = 0;
   private groundFogGroup = new THREE.Group();
   private groundFogSheets: { mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number; speed: number; rotSpeed: number }[] = [];
@@ -1360,13 +1361,10 @@ export class GameEngine {
             }
           }
         },
-        triggerEvent: (kind: 'blackout' | 'fog_surge' | 'window_silhouette' | 'behind_step' | 'dead_silence' | 'machinery_groan', slotIndex?: number) => {
-          this.horrorDirector.trigger(kind, {
-            onPowerFail: (isOff) => this.audio.playPowerFail(isOff),
-            onBehindCue: () => this.audio.playBehindCue(this.px, this.pz, this.yaw),
-            onMachineryRumble: () => this.audio.playMachineryRumble(),
-          }, this.apparitionSlots.length, slotIndex);
+        triggerEvent: (kind: HorrorEventKind, slotIndex?: number) => {
+          this.horrorDirector.trigger(kind, this.getHorrorCallbacks(), this.apparitionSlots.length, slotIndex);
         },
+        listEvents: () => HorrorDirector.listEvents(),
         triggerPowerSeq: () => this.beginPowerSequence(),
         getZone: () => this.getCurrentZoneId(),
         diagnostics: () => assetLibrary.getDiagnostics(),
@@ -1941,25 +1939,43 @@ export class GameEngine {
     this.fogBlend = THREE.MathUtils.lerp(this.fogBlend, targetBlend, Math.min(1, dt * blendRate));
     if (Math.abs(this.fogBlend - targetBlend) < 0.002) this.fogBlend = targetBlend;
 
-    // Intensity-paced Horror Director (blackouts, fog surges, silhouettes, silence & behind-player cues)
+    // Track quiet anticipation window (resets on gunfire, muzzle flash or taking damage!)
+    if (this.muzzleLight.intensity > 0.25 || this.damageAlpha > 0.05) {
+      this.timeSinceCombatSec = 0;
+    } else {
+      this.timeSinceCombatSec += dt;
+    }
+
+    // Intensity-paced Horror Director powered by live TensionModel + full 12-event EventRegistry
     const directorActive = this.phase === 'playing' || this.phase === 'reviving';
+    const aw = this.activeWeapon;
+    const ammoRatio = aw ? Math.min(1, (aw.mag + aw.reserve) / Math.max(1, WEAPONS[aw.defId].magSize * 3)) : 1;
+    const hasSealedDoor = this.builtMap.doors.some((d) => !d.opened);
+    const moving = this.keys.has('KeyW') || this.keys.has('KeyA') || this.keys.has('KeyS') || this.keys.has('KeyD') || Math.hypot(this.touchMoveX, this.touchMoveY) > 0.1;
     const hd = this.horrorDirector.update(
       dt,
       directorActive,
       this.round,
       this.fogBlend,
       this.settings.reducedMotion,
+      this.getHorrorCallbacks(),
+      this.apparitionSlots.length,
       {
-        onPowerFail: (isOff) => {
-          this.audio.playPowerFail(isOff);
-          if (isOff) this.glitchPulse = Math.max(this.glitchPulse, 0.14);
+        hasSealedDoor,
+        tension: {
+          zoneId: this.getCurrentZoneId(),
+          timeSinceCombatSec: this.timeSinceCombatSec,
+          activeEnemies: this.zombies.length,
+          remainingEnemies: this.zombies.length + this.zombiesToSpawn,
+          hpRatio: this.maxHealth > 0 ? this.health / this.maxHealth : 1,
+          ammoRatio,
+          round: this.round,
+          powerOn: this.powerOn,
+          fogBlend: this.fogBlend,
+          playerSpeed: moving ? (this.keys.has('ShiftLeft') ? 5.2 : 3.2) : 0,
+          teammatesNearby: this.remoteAvatars.size,
         },
-        onBehindCue: () => this.audio.playBehindCue(this.px, this.pz, this.yaw),
-        onMachineryRumble: () => this.audio.playMachineryRumble(),
-        onFogSurge: () => this.audio.playDistantDreadEcho(),
-        onDeadSilenceEnd: () => this.audio.playDistantDreadEcho(),
-      },
-      4
+      }
     );
     this.audio.setSilenceDuck(directorActive ? hd.silenceDuck : 0);
     if (hd.rumbleShake > 0.02 && !this.settings.reducedMotion) {
@@ -1980,8 +1996,11 @@ export class GameEngine {
       if (heavyFog && !this.settings.reducedMotion && Math.random() < 0.02) {
         mult *= 0.26 + Math.random() * 0.22;
       }
-      // Drop ceiling/bay lights heavily during HorrorDirector blackout events (emergency red beacon takes over!)
+      // Drop ceiling/bay lights heavily during blackout events + subtle drift on environmental_change
       mult *= Math.max(0.06, 1 - hd.blackout * 0.92);
+      if (hd.envFlickerShift > 0.02 && !this.settings.reducedMotion) {
+        mult *= 1 - hd.envFlickerShift * (0.25 + 0.2 * Math.sin(this.worldTime * 13.4 + l.phase));
+      }
       mult *= THREE.MathUtils.lerp(0.52, 0.32, this.fogBlend);
       l.light.intensity = l.baseIntensity * mult;
     }
@@ -3703,7 +3722,7 @@ export class GameEngine {
       this.powerDip = Math.max(this.powerDip, 0.72);
     }
 
-    // Living industrial world animations (swaying cables/chains, flicker, beacon, drips)
+    // Living industrial world animations (swaying cables/chains, curtains, flicker, beacon, drips)
     this.builtMap.updateDetail(
       dt,
       this.worldTime,
@@ -3713,8 +3732,8 @@ export class GameEngine {
       this.particles,
       this.settings.graphics !== 'low' && !this.settings.reducedMotion,
       this.horrorDirector.state.blackout,
-      this.horrorDirector.state.silhouetteSlot,
-      this.horrorDirector.state.silhouetteAlpha
+      this.horrorDirector.state.chainImpulse,
+      this.horrorDirector.state.curtainGust
     );
 
     // REAL rigged GLB horror apparition behind wired-glass/windows or inside open Containment Boxcar doorway!
@@ -4557,6 +4576,34 @@ export class GameEngine {
       });
     }
     this.groundFogGroup.visible = true;
+  }
+
+  private getHorrorCallbacks() {
+    return {
+      onPowerFail: (isOff: boolean) => {
+        this.audio.playPowerFail(isOff);
+        if (isOff) this.glitchPulse = Math.max(this.glitchPulse, 0.14);
+      },
+      onBehindCue: () => this.audio.playBehindCue(this.px, this.pz, this.yaw),
+      onMachineryRumble: () => this.audio.playMachineryRumble(),
+      onFogSurge: () => this.audio.playDistantDreadEcho(),
+      onDeadSilenceEnd: () => this.audio.playDistantDreadEcho(),
+      onDoorPressure: () => {
+        const sealed = this.builtMap?.doors.find((d) => !d.opened);
+        const pos = sealed
+          ? { x: sealed.spec.x, y: 1.5, z: sealed.spec.z }
+          : { x: this.px + Math.sin(this.yaw) * 4, y: 1.5, z: this.pz + Math.cos(this.yaw) * 4 };
+        this.audio.playDoorPressure(pos);
+      },
+      onFailedIntercom: () => this.audio.playFailedIntercom(),
+      onFreightShift: () => this.audio.playFreightShift({ x: 0, y: 1.6, z: -15.2 }),
+      onUndercarriageScrape: () => this.audio.playUndercarriageScrape({ x: 0, y: 0.4, z: -15.2 }),
+      onChainImpulse: () => this.audio.playBehindCue(this.px, this.pz, this.yaw),
+      onQuarantineCurtain: () => this.audio.playDistantDreadEcho(),
+      onEnvironmentalChange: () => {
+        this.powerDip = Math.max(this.powerDip, 0.55);
+      },
+    };
   }
 
   private getCurrentZoneId(): string {

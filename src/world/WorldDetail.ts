@@ -76,8 +76,8 @@ export interface WorldDetailHandles {
     particles: LivingWorldParticles | null,
     enableFx: boolean,
     blackout?: number,
-    silhouetteSlot?: number,
-    silhouetteAlpha?: number
+    chainImpulse?: number,
+    curtainGust?: number
   ) => void;
   dispose: () => void;
 }
@@ -173,6 +173,7 @@ export function buildWorldDetail(
   // Track animated environmental objects for living-world `update()` (zero per-frame heap allocs!)
   const swayingCables: { mesh: THREE.Object3D; phase: number }[] = [];
   const swayingChains: { mesh: THREE.Object3D; phase: number }[] = [];
+  const curtainMeshes: { mesh: THREE.Object3D; baseRotZ: number; baseRotX: number; phase: number }[] = [];
   const fluorWashMats: THREE.MeshBasicMaterial[] = [];
   const aviationBeacons: THREE.Mesh[] = [];
   const dropData: { x: number; z: number; y: number; speed: number; topY: number }[] = [];
@@ -602,7 +603,7 @@ export function buildWorldDetail(
 
   // 8) ASYNC CC0 POLY HAVEN INDUSTRIAL HORROR PROPS (skip on Low preset for weak laptops!)
   if (enableHighDetail) {
-    loadAndPlaceProps(root, staticColliders, bulletMeshes, () => disposed);
+    loadAndPlaceProps(root, staticColliders, bulletMeshes, () => disposed, curtainMeshes);
   }
 
   return {
@@ -615,23 +616,35 @@ export function buildWorldDetail(
       particles,
       enableFx,
       blackout = 0,
-      silhouetteSlot = -1,
-      silhouetteAlpha = 0
+      chainImpulse = 0,
+      curtainGust = 0
     ) => {
       if (disposed) return;
 
       const blk = Math.max(0, Math.min(1, blackout));
+      const chImp = Math.max(0, Math.min(1, chainImpulse));
+      const cGust = Math.max(0, Math.min(1, curtainGust));
 
-      // 1) Subtle draft sway on overhead catenary cables & hanging chains
+      // 1) Subtle draft sway on overhead catenary cables, hanging chains & Quarantine Ward curtains
       for (let i = 0; i < swayingCables.length; i++) {
         const c = swayingCables[i];
-        c.mesh.position.y = Math.sin(worldTime * 0.9 + c.phase) * 0.025;
-        c.mesh.rotation.z = Math.sin(worldTime * 0.72 + c.phase) * 0.004;
+        c.mesh.position.y = Math.sin(worldTime * 0.9 + c.phase) * (0.025 + chImp * 0.03);
+        c.mesh.rotation.z = Math.sin(worldTime * 0.72 + c.phase) * (0.004 + chImp * 0.012);
       }
       for (let i = 0; i < swayingChains.length; i++) {
         const ch = swayingChains[i];
-        ch.mesh.rotation.z = Math.sin(worldTime * 1.15 + ch.phase) * 0.065;
-        ch.mesh.rotation.x = Math.cos(worldTime * 0.85 + ch.phase) * 0.04;
+        const ampZ = 0.065 + chImp * 0.24;
+        const ampX = 0.04 + chImp * 0.14;
+        const freq = 1.15 + chImp * 1.65;
+        ch.mesh.rotation.z = Math.sin(worldTime * freq + ch.phase) * ampZ;
+        ch.mesh.rotation.x = Math.cos(worldTime * (freq * 0.74) + ch.phase) * ampX;
+      }
+      for (let i = 0; i < curtainMeshes.length; i++) {
+        const cm = curtainMeshes[i];
+        const gustAmp = 0.008 + cGust * 0.09;
+        const gustFreq = 0.8 + cGust * 3.1;
+        cm.mesh.rotation.x = cm.baseRotX + Math.sin(worldTime * gustFreq + cm.phase) * gustAmp;
+        cm.mesh.rotation.z = cm.baseRotZ + Math.cos(worldTime * (gustFreq * 0.78) + cm.phase) * (gustAmp * 0.45);
       }
 
       // 2) Authentic failing-ballast fluorescent tube flicker & volumetric wash pulse (drops dead in blackout!)
@@ -674,9 +687,7 @@ export function buildWorldDetail(
         sp.mesh.rotation.z = worldTime * 0.04 + sp.phase;
       }
 
-      // 2e) Placeholder stickman lurker removed cleanly
-      void silhouetteSlot;
-      void silhouetteAlpha;
+      // 2e) Rigged horror apparition is managed inside GameEngine.ts (isolated cloned materials!)
 
       // 3) Pulsing emergency door beacons + distant smokestack aviation lights
       const redPulse = 0.55 + 0.45 * Math.sin(worldTime * 2.8);
@@ -1252,7 +1263,8 @@ function loadAndPlaceProps(
   root: THREE.Group,
   _staticColliders: AABB[],
   _bulletMeshes: THREE.Object3D[],
-  isDisposed: () => boolean
+  isDisposed: () => boolean,
+  curtainMeshes: { mesh: THREE.Object3D; baseRotZ: number; baseRotX: number; phase: number }[]
 ): void {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
@@ -1416,6 +1428,14 @@ function loadAndPlaceProps(
         }
       });
       root.add(clone);
+      if (pl.url.includes('kit_iso_curtain')) {
+        curtainMeshes.push({
+          mesh: clone,
+          baseRotX: clone.rotation.x,
+          baseRotZ: clone.rotation.z,
+          phase: curtainMeshes.length * 1.9,
+        });
+      }
     });
   }
 }
