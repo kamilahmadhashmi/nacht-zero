@@ -3,6 +3,8 @@ import { SeparationBehavior, Vehicle, Vector3 as YukaVector3 } from 'yuka';
 import { AudioEngine, type SurfaceType } from '../audio/AudioEngine';
 import { RenderPipeline } from '../render/RenderPipeline';
 import { bindHeightFogToObject, installHeightFogShaderPatch, updateHeightFogUniforms } from '../render/HeightFogShader';
+import { updateOrganicUniforms } from '../render/OrganicShader';
+import { computeCrawlerClingOffset, isEntityInPlayerGaze } from '../horror/NightmareEntities';
 import { LightningSystem } from '../render/LightningSystem';
 import { TouchControls } from '../ui/TouchControls';
 import {
@@ -229,6 +231,7 @@ export class GameEngine {
   private weaponMount = new THREE.Group();
   private muzzleLight = new THREE.PointLight(0xffb347, 0, 9);
   private headlamp!: THREE.SpotLight;
+  private mimicCueCooldown = 14;
   private ambientLight: THREE.AmbientLight | null = null;
   private hemiLight: THREE.HemisphereLight | null = null;
   private fogBlend = 0;
@@ -1796,8 +1799,8 @@ export class GameEngine {
     }
     this.audio.playRoundChange(this.isHoundRound);
     this.showBanner(
-      heavyFog ? `ROUND ${num} · HOUNDS` : `ROUND ${num}`,
-      heavyFog ? '3X FOG · BLIND STALKERS · MAX AMMO REWARD' : this.blueprint.name,
+      heavyFog ? `ROUND ${num} · THE FALSE HUMAN` : `ROUND ${num}`,
+      heavyFog ? '3X FOG · ARC-IMMUNE PREDATORS · MAX AMMO REWARD' : this.blueprint.name,
       heavyFog ? 3.4 : 3.0
     );
   }
@@ -2168,6 +2171,10 @@ export class GameEngine {
         this.headlamp.target.position.set(0, -0.14, -11);
       }
     }
+
+    // Update pulsing biological nightmare shader uniforms (intensity-scaled)
+    updateOrganicUniforms(this.worldTime, this.settings.horrorIntensity ?? 'full');
+    if (this.mimicCueCooldown > 0) this.mimicCueCooldown -= dt;
 
     // Permanent drifting Round-5 ground fog banks (thickens during 10x fog rounds)
     this.groundFogGroup.visible = true;
@@ -3600,14 +3607,46 @@ export class GameEngine {
       z.knockVZ *= Math.max(0, 1 - dt * 8);
 
       if (targetDirX !== 0 || targetDirZ !== 0) {
-        // Predatory chase acceleration for hounds (snaps up to full sprint as they hunt!)
-        const targetSpd =
-          z.archetype === 'hound' && z.state === 'chasing' && Math.hypot(this.px - z.x, this.pz - z.z) < 10
+        // THE OBSERVER: freezes rigidly while directly in player's gaze, stalks rapidly in periphery!
+        const distNow = Math.hypot(this.px - z.x, this.pz - z.z);
+        const observerWatched =
+          z.archetype === 'bloated' &&
+          z.state === 'chasing' &&
+          isEntityInPlayerGaze(this.px, this.pz, this.yaw, z.x, z.z, 0.80, 24);
+        // THE MIMIC: emits deceptive behind-player knocks while flanking out of sight
+        if (
+          z.archetype === 'runner' &&
+          z.state === 'chasing' &&
+          distNow > 6.5 &&
+          distNow < 18 &&
+          this.mimicCueCooldown <= 0 &&
+          !isEntityInPlayerGaze(this.px, this.pz, this.yaw, z.x, z.z, 0.55, 22)
+        ) {
+          this.mimicCueCooldown = 16 + Math.random() * 14;
+          this.audio.playBehindCue(this.px, this.pz, this.yaw);
+        }
+        // THE CRAWLER: subtly clings/rises along corridor walls outside melee range
+        if (z.archetype === 'crawler' && z.state === 'chasing') {
+          const nearWall =
+            this.collidesAt(z.x + 0.9, z.z, 0.25) ||
+            this.collidesAt(z.x - 0.9, z.z, 0.25) ||
+            this.collidesAt(z.x, z.z + 0.9, 0.25) ||
+            this.collidesAt(z.x, z.z - 0.9, 0.25);
+          z.y = THREE.MathUtils.lerp(z.y, computeCrawlerClingOffset(distNow, this.worldTime, z.id, nearWall), Math.min(1, dt * 6));
+        }
+
+        // Predatory chase acceleration for False Human (`hound`), peripheral surge for Observer
+        const baseTargetSpd =
+          z.archetype === 'hound' && z.state === 'chasing' && distNow < 10
             ? z.speed * 1.06
-            : z.speed;
+            : z.archetype === 'bloated' && z.state === 'chasing'
+              ? observerWatched
+                ? 0.04
+                : z.speed * 1.32
+              : z.speed;
         const accelRate = z.archetype === 'hound' ? 11.5 : 18;
-        z.curSpeed = THREE.MathUtils.lerp(z.curSpeed ?? z.speed, targetSpd, Math.min(1, dt * accelRate));
-        const effSpeed = z.curSpeed;
+        z.curSpeed = THREE.MathUtils.lerp(z.curSpeed ?? z.speed, baseTargetSpd, Math.min(1, dt * accelRate));
+        const effSpeed = observerWatched ? 0 : z.curSpeed;
         const mx = targetDirX * effSpeed + sepX + z.knockVX;
         const mz = targetDirZ * effSpeed + sepZ + z.knockVZ;
         const mLen = Math.hypot(mx, mz);

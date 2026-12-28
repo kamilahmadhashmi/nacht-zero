@@ -235,6 +235,46 @@ export class HudController {
       this.cb.onSettingsChange(this.settings);
     });
 
+    const horrorSel = document.getElementById('set-horror') as HTMLSelectElement | null;
+    horrorSel?.addEventListener('change', () => {
+      this.settings.horrorIntensity = horrorSel.value as 'full' | 'moderate' | 'reduced';
+      saveSettings(this.settings);
+      this.cb.onSettingsChange(this.settings);
+    });
+
+    // One-time clinical 18+ content advisory
+    const matureDialog = document.getElementById('mature-dialog') as HTMLDialogElement | null;
+    const MATURE_ACK_KEY = 'nacht_zero_mature_ack_v1';
+    if (matureDialog) {
+      let acked = false;
+      try {
+        acked = localStorage.getItem(MATURE_ACK_KEY) === '1';
+      } catch {
+        acked = true;
+      }
+      if (!acked) {
+        try {
+          matureDialog.showModal();
+        } catch {
+          // ignore if modal cannot open in headless context
+        }
+      }
+      const closeMature = (mode: 'full' | 'reduced'): void => {
+        this.settings.horrorIntensity = mode;
+        saveSettings(this.settings);
+        this.syncSettingsInputs();
+        this.cb.onSettingsChange(this.settings);
+        try {
+          localStorage.setItem(MATURE_ACK_KEY, '1');
+        } catch {
+          // ignore storage errors
+        }
+        matureDialog.close();
+      };
+      document.getElementById('btn-mature-accept')?.addEventListener('click', () => closeMature('full'));
+      document.getElementById('btn-mature-reduced')?.addEventListener('click', () => closeMature('reduced'));
+    }
+
     const bindCheck = (id: string, key: 'muted' | 'invertY' | 'showCrosshair' | 'reducedMotion'): void => {
       const cb = document.getElementById(id) as HTMLInputElement;
       cb.addEventListener('change', () => {
@@ -276,6 +316,8 @@ export class HudController {
     if (fpsCap) fpsCap.value = this.settings.frameCap ?? '60';
     const styleSel = document.getElementById('set-style') as HTMLSelectElement | null;
     if (styleSel) styleSel.value = this.settings.visualStyle;
+    const horrorSel = document.getElementById('set-horror') as HTMLSelectElement | null;
+    if (horrorSel) horrorSel.value = this.settings.horrorIntensity ?? 'full';
     (document.getElementById('set-mute') as HTMLInputElement).checked = this.settings.muted;
     (document.getElementById('set-invert') as HTMLInputElement).checked = this.settings.invertY;
     (document.getElementById('set-crosshair') as HTMLInputElement).checked = this.settings.showCrosshair;

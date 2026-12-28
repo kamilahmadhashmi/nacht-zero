@@ -162,7 +162,7 @@ export class RenderPipeline {
     this.renderer.info.autoReset = false;
     this.scene = scene;
     this.camera = camera;
-    this.quality = quality === 'auto' ? 'medium' : quality;
+    this.quality = quality === 'auto' ? 'medium' : quality === 'cinematic' ? 'high' : quality;
     this.visualStyle = visualStyle;
     this.setupEnvironmentMap();
     this.configure(this.quality, visualStyle);
@@ -208,7 +208,7 @@ export class RenderPipeline {
   }
 
   public configure(quality: GraphicsQuality, visualStyle: VisualStyle = this.visualStyle): void {
-    const resolved: ResolvedTier = quality === 'auto' ? 'medium' : quality;
+    const resolved: ResolvedTier = quality === 'auto' ? 'medium' : quality === 'cinematic' ? 'high' : quality;
     this.quality = resolved;
     this.visualStyle = visualStyle;
     this.disposeComposer();

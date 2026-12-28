@@ -3,6 +3,7 @@ import { MeshoptDecoder } from 'meshoptimizer';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { bindHeightFogToObject, copyHeightFogHooks } from '../render/HeightFogShader';
+import { applyOrganicNightmareShader } from '../render/OrganicShader';
 import type { MapId, WeaponId, ZombieArchetype } from './types';
 
 export interface LoadedZombieAsset {
@@ -291,8 +292,27 @@ export class AssetLibrary {
         if (mat instanceof THREE.MeshStandardMaterial) {
           const hasVC = Boolean(obj.geometry.attributes.color);
           if (hasVC) mat.vertexColors = true;
-          mat.roughness = Math.max(0.55, mat.roughness);
-          mat.envMapIntensity = 0.72;
+          mat.roughness = key === 'brute' ? 0.42 : key === 'hound' ? 0.56 : 0.48;
+          mat.envMapIntensity = key === 'hound' ? 0.88 : 0.76;
+          // Push textured creatures toward cold cadaverous pallor / deep bruised flesh (zero bright cartoons!)
+          if (key === 'brute') {
+            mat.color.multiply(new THREE.Color(0x886262));
+          } else if (key === 'bloated') {
+            mat.color.multiply(new THREE.Color(0x7c8086));
+          } else if (key === 'crawler') {
+            mat.color.multiply(new THREE.Color(0x8a7470));
+          } else if (key === 'hound') {
+            mat.color.multiply(new THREE.Color(0x9a9290));
+          } else {
+            mat.color.multiplyScalar(0.8);
+          }
+          applyOrganicNightmareShader(mat, {
+            pulseAmp: key === 'brute' ? 0.011 : key === 'bloated' ? 0.008 : 0.005,
+            pulseFreq: key === 'brute' ? 2.4 : 1.7,
+            wetSheen: key === 'brute' ? 0.34 : 0.22,
+            crimsonWrap: key === 'brute' ? 0.35 : key === 'hound' ? 0.18 : 0.14,
+            key: `nm_tex_${key}`,
+          });
         }
       }
     });
@@ -377,7 +397,7 @@ export class AssetLibrary {
     else if (archetype === 'crawler') key = 'crawler';
     else if (archetype === 'bloated') key = 'bloated';
     else if (archetype === 'runner') {
-      // Alternate fast runner & exposed-ribcage Rotten sprinter!
+      // Alternate fast runner & exposed-ribcage Mimic sprinter!
       key = variantSeed % 2 === 0 ? 'rotten' : 'runner';
     } else {
       // Rich bloody horror horde mix

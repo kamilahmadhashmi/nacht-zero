@@ -394,6 +394,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   muted: false,
   graphics: 'auto',
   frameCap: '60',
+  horrorIntensity: 'full',
   visualStyle: 'ps2',
   showCrosshair: true,
   reducedMotion: false,

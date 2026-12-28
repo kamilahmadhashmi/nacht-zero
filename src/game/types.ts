@@ -4,7 +4,9 @@ export type DifficultyId = 'recruit' | 'soldier' | 'nightmare';
 
 export type MapId = 'depot';
 
-export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high' | 'cinematic';
+
+export type HorrorIntensity = 'full' | 'moderate' | 'reduced';
 
 export type FrameCap = '30' | '60' | 'uncapped';
 
@@ -105,6 +107,7 @@ export interface GameSettings {
   muted: boolean;
   graphics: GraphicsQuality;
   frameCap?: FrameCap;
+  horrorIntensity?: HorrorIntensity;
   visualStyle: VisualStyle;
   showCrosshair: boolean;
   reducedMotion: boolean;

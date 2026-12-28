@@ -60,7 +60,6 @@ export interface HorrorUpdateContext {
 function toRegistryKey(kind: HorrorEventKind): DreadEventKind {
   if (kind === 'window_silhouette') return 'window_apparition';
   if (kind === 'behind_step') return 'interrupted_footsteps';
-  if (kind === 'dead_silence') return 'fog_surge';
   if (kind === 'machinery_groan') return 'freight_movement';
   return kind;
 }
@@ -80,6 +79,11 @@ const ALL_EVENTS: readonly HorrorEventKind[] = [
   'undercarriage_movement',
   'distant_shadow',
   'environmental_change',
+  'walking_knocks',
+  'hatch_rattle',
+  'partition_breath',
+  'rail_release',
+  'return_signal',
 ];
 
 /**
@@ -373,6 +377,39 @@ export class HorrorDirector {
       }
       case 'environmental_change': {
         this.state.envFlickerShift = reducedMotion ? 0 : smoothInOut * 0.85;
+        break;
+      }
+      case 'walking_knocks': {
+        this.state.silenceDuck = smoothInOut * 0.52;
+        if (t > 0.45 && t < 0.5 && !this.endCueEmitted) {
+          this.endCueEmitted = true;
+          cb?.onBehindCue?.();
+        }
+        break;
+      }
+      case 'hatch_rattle': {
+        const rattle = Math.abs(Math.sin(t * Math.PI * 5));
+        this.state.rumbleShake = reducedMotion ? 0 : rattle * 0.28;
+        this.state.chainImpulse = reducedMotion ? 0 : rattle * 0.65;
+        break;
+      }
+      case 'partition_breath': {
+        this.state.silenceDuck = smoothInOut * 0.62;
+        break;
+      }
+      case 'rail_release': {
+        const slam = t > 0.58 && t < 0.72 ? 1.0 : 0.25;
+        this.state.rumbleShake = reducedMotion ? 0 : smoothInOut * slam * 0.68;
+        this.state.chainImpulse = reducedMotion ? 0 : smoothInOut * 0.55;
+        break;
+      }
+      case 'return_signal': {
+        this.state.silenceDuck = smoothInOut * 0.58;
+        this.state.flashlightFlicker = reducedMotion ? 0 : smoothInOut * 0.22;
+        if (t > 0.82 && !this.endCueEmitted) {
+          this.endCueEmitted = true;
+          cb?.onFailedIntercom?.();
+        }
         break;
       }
     }

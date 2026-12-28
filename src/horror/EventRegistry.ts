@@ -10,7 +10,13 @@ export type DreadEventKind =
   | 'failed_intercom'
   | 'undercarriage_movement'
   | 'distant_shadow'
-  | 'environmental_change';
+  | 'environmental_change'
+  | 'dead_silence'
+  | 'walking_knocks'
+  | 'hatch_rattle'
+  | 'partition_breath'
+  | 'rail_release'
+  | 'return_signal';
 
 export interface DreadEventSpec {
   id: DreadEventKind;
@@ -138,6 +144,60 @@ export const DREAD_EVENT_REGISTRY: readonly DreadEventSpec[] = [
     minTension: 0.16,
     zones: [],
     description: 'Subtle state drift (strobing lamp drop, emergency tint shift) between visits.',
+  },
+  {
+    id: 'dead_silence',
+    minDurationSec: 3.6,
+    maxDurationSec: 5.8,
+    cooldownSec: 44,
+    minTension: 0.28,
+    zones: [],
+    description: 'Ventilation and machinery hum abruptly die away, leaving a distant metallic reply.',
+  },
+  {
+    id: 'walking_knocks',
+    minDurationSec: 3.0,
+    maxDurationSec: 4.2,
+    cooldownSec: 32,
+    minTension: 0.18,
+    zones: ['bay', 'ward', 'admin', 'power', 'tunnel'],
+    description: 'A line of uneven hollow knocks moves across the wall behind the observer.',
+  },
+  {
+    id: 'hatch_rattle',
+    minDurationSec: 2.2,
+    maxDurationSec: 3.5,
+    cooldownSec: 36,
+    minTension: 0.2,
+    zones: ['bay', 'ward', 'power', 'tunnel'],
+    description: 'A loose overhead ventilation hatch slams and rattles in two staggered bursts.',
+  },
+  {
+    id: 'partition_breath',
+    minDurationSec: 2.8,
+    maxDurationSec: 4.2,
+    cooldownSec: 29,
+    minTension: 0.16,
+    zones: ['ward', 'admin', 'bay'],
+    description: 'Slow damp inhalation from behind the wired-glass partition that cuts out when looked at.',
+  },
+  {
+    id: 'rail_release',
+    minDurationSec: 3.4,
+    maxDurationSec: 4.6,
+    cooldownSec: 40,
+    minTension: 0.22,
+    zones: ['yard', 'boxcar', 'vault', 'bay'],
+    description: 'Compressed rail air brakes hiss open followed by heavy steel coupler slams.',
+  },
+  {
+    id: 'return_signal',
+    minDurationSec: 3.5,
+    maxDurationSec: 5.2,
+    cooldownSec: 55,
+    minTension: 0.26,
+    zones: ['ward', 'admin', 'boxcar'],
+    description: 'A dead dispatch channel crackles briefly with a distorted answering tone.',
   },
 ];
 

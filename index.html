@@ -73,7 +73,7 @@
               <path d="M5 20 L74 7" stroke="#c82828" stroke-width="3.4" stroke-linecap="round" />
               <path d="M88 15 L174 14" stroke="rgba(220,210,192,0.28)" stroke-width="1" stroke-dasharray="6 4 22 5" />
             </svg>
-            <p class="tagline">Hold the line. They do not stop.</p>
+            <p class="tagline">They are not dead. They are inside.</p>
           </header>
 
           <nav class="menu-actions" aria-label="Main actions">
@@ -284,9 +284,18 @@
             <label for="set-gfx">Graphics Quality</label>
             <select id="set-gfx">
               <option value="auto">Auto (Recommended)</option>
+              <option value="cinematic">Cinematic (Full AO + Shadows)</option>
               <option value="high">High (Shadows + N8AO)</option>
               <option value="medium">Balanced</option>
               <option value="low">Compatibility (Max FPS)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="set-horror">Horror Intensity (18+)</label>
+            <select id="set-horror">
+              <option value="full">Full (18+ · Uncut)</option>
+              <option value="moderate">Moderate</option>
+              <option value="reduced">Reduced (Light Gore)</option>
             </select>
           </div>
           <div class="field">
@@ -355,6 +364,20 @@
         </div>
         <div class="dialog-foot">
           <form method="dialog"><button type="submit" class="btn-secondary">DONE</button></form>
+        </div>
+      </dialog>
+      <!-- MATURE 18+ CONTENT WARNING (one-time, clinical, zero-blocker once accepted) -->
+      <dialog id="mature-dialog" class="game-dialog" aria-labelledby="mature-title">
+        <div class="dialog-head">
+          <h1 id="mature-title">CONTENT ADVISORY · 18+</h1>
+        </div>
+        <div style="font-size:0.86rem;line-height:1.5;opacity:0.9;display:grid;gap:0.65rem;">
+          <p style="margin:0;"><strong>NACHT ZERO</strong> contains fictional adult survival horror: grotesque biological entities, body horror, blood, flashing emergency lights, and oppressive spatial audio.</p>
+          <p style="margin:0;opacity:0.75;">You can adjust <strong>Horror Intensity</strong> or enable <strong>Reduced Motion</strong> anytime in Settings.</p>
+        </div>
+        <div class="dialog-foot" style="display:flex;gap:0.5rem;flex-wrap:wrap;justify-content:flex-end;">
+          <button type="button" id="btn-mature-reduced" class="btn-secondary">ENTER · REDUCED</button>
+          <button type="button" id="btn-mature-accept" class="btn-primary">ENTER · FULL (18+)</button>
         </div>
       </dialog>
     </div>

@@ -232,5 +232,7 @@ export class AutoQualityGovernor {
 }
 
 export function resolveEffectiveTier(setting: GraphicsQuality, autoTier: ResolvedTier): ResolvedTier {
-  return setting === 'auto' ? autoTier : setting;
+  if (setting === 'auto') return autoTier;
+  if (setting === 'cinematic') return 'high';
+  return setting;
 }

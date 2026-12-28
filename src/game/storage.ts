@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS } from './constants';
-import type { DifficultyId, FrameCap, GameSettings, GraphicsQuality, LeaderboardEntry, MapId, VisualStyle } from './types';
+import type { DifficultyId, FrameCap, GameSettings, GraphicsQuality, HorrorIntensity, LeaderboardEntry, MapId, VisualStyle } from './types';
 
 const SETTINGS_KEY = 'nacht_zero_settings_v1';
 const LEADERBOARD_KEY = 'nacht_zero_leaderboard_v1';
@@ -7,8 +7,9 @@ const MAX_LEADERBOARD = 10;
 
 const VALID_MAPS: MapId[] = ['depot'];
 const VALID_DIFFS: DifficultyId[] = ['recruit', 'soldier', 'nightmare'];
-const VALID_GFX: GraphicsQuality[] = ['auto', 'low', 'medium', 'high'];
+const VALID_GFX: GraphicsQuality[] = ['auto', 'low', 'medium', 'high', 'cinematic'];
 const VALID_CAPS: FrameCap[] = ['30', '60', 'uncapped'];
+const VALID_INTENSITY: HorrorIntensity[] = ['full', 'moderate', 'reduced'];
 const VALID_STYLES: VisualStyle[] = ['ps2', 'modern'];
 
 export function sanitizeSettings(raw: unknown): GameSettings {
@@ -33,6 +34,9 @@ export function sanitizeSettings(raw: unknown): GameSettings {
     frameCap: VALID_CAPS.includes(obj.frameCap as FrameCap)
       ? (obj.frameCap as FrameCap)
       : DEFAULT_SETTINGS.frameCap,
+    horrorIntensity: VALID_INTENSITY.includes(obj.horrorIntensity as HorrorIntensity)
+      ? (obj.horrorIntensity as HorrorIntensity)
+      : DEFAULT_SETTINGS.horrorIntensity,
     visualStyle: VALID_STYLES.includes(obj.visualStyle as VisualStyle)
       ? (obj.visualStyle as VisualStyle)
       : DEFAULT_SETTINGS.visualStyle,
