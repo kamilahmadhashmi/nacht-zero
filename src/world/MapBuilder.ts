@@ -4,6 +4,7 @@ import { GRENADE_COST, MEDKIT_COST, PACK_A_PUNCH_COST, PERKS } from '../game/con
 import type { AABB, DoorSpec, PerkStationSpec, WallBuySpec, WindowSpec } from '../game/types';
 import type { MapBlueprint } from './MapData';
 import type { TextureFactory } from './TextureFactory';
+import { applyWorldBoxUVs, applyWorldPlaneUVs, buildWorldDetail } from './WorldDetail';
 
 // Attach `three-mesh-bvh` spatial acceleration once for ultra-fast bullet/wall raycasting
 const geoProto = THREE.BufferGeometry.prototype as unknown as {
@@ -116,9 +117,14 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
   const trackMat = <T extends THREE.Material>(m: T): T => { ownedMats.push(m); return m; };
   const trackTex = <T extends THREE.Texture>(t: T): T => { ownedTextures.push(t); return t; };
 
-  // 1) Floors & Ceilings
+  // 1) Floors & Ceilings (world-scaled UVs so textures never stretch!)
   for (const f of blueprint.floors) {
-    const geo = new THREE.PlaneGeometry(f.w, f.d);
+    const geo = applyWorldPlaneUVs(
+      new THREE.PlaneGeometry(f.w, f.d),
+      f.w,
+      f.d,
+      f.mat === 'trench' ? 4.4 : 3.4
+    );
     const mat = f.mat === 'trench' ? tex.trenchGround : tex.concreteFloor;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.rotation.x = -Math.PI / 2;
@@ -128,38 +134,61 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     bulletMeshes.push(mesh);
 
     if (f.hasCeiling) {
-      const ceil = new THREE.Mesh(new THREE.PlaneGeometry(f.w, f.d), tex.ceilingMat);
+      const ceilGeo = applyWorldPlaneUVs(new THREE.PlaneGeometry(f.w, f.d), f.w, f.d, 3.6);
+      const ceil = new THREE.Mesh(ceilGeo, tex.ceilingMat);
       ceil.rotation.x = Math.PI / 2;
       ceil.position.set(f.x, f.ceilingY ?? 4.6, f.z);
       root.add(ceil);
 
       // Exposed industrial ceiling steel rafters (shared geometry per floor patch!)
       const beamCount = Math.max(2, Math.floor(f.d / 4.5));
-      const beamGeo = trackGeo(new THREE.BoxGeometry(f.w, 0.24, 0.22));
+      const beamGeo = trackGeo(applyWorldBoxUVs(new THREE.BoxGeometry(f.w, 0.28, 0.26), f.w, 0.28, 0.26, 2.4));
       for (let i = 0; i < beamCount; i++) {
         const bz = f.z - f.d / 2 + ((i + 0.5) / beamCount) * f.d;
-        const beam = new THREE.Mesh(beamGeo, tex.steelPlate);
+        const beam = new THREE.Mesh(beamGeo, tex.rustyMetal);
         beam.position.set(f.x, (f.ceilingY ?? 4.6) - 0.14, bz);
         root.add(beam);
       }
     }
   }
 
-  // 2) Architectural Walls, Pillars & Sandbags
+  // 2) Architectural Walls, Pillars & Sandbags (real-world meter box-projected UVs!)
   const matMap = {
     concrete: tex.concreteWall,
     dark: tex.darkConcreteWall,
     brick: tex.brickWall,
-    steel: tex.steelPlate,
+    steel: tex.rustyMetal,
     sandbag: tex.sandbagMat,
     wood: tex.woodPlankMat,
   };
+  const tileMetersMap = {
+    concrete: 3.1,
+    dark: 3.0,
+    brick: 2.5,
+    steel: 2.2,
+    sandbag: 1.4,
+    wood: 1.9,
+  };
 
   for (const w of blueprint.walls) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w.w, w.h, w.d), matMap[w.mat]);
+    const isFreightBoxcar = Math.abs(w.z + 15.2) < 0.2 && w.w > 6;
+    const isCentralCol = Math.abs(Math.abs(w.x) - 4.8) < 0.1 && Math.abs(w.z - 2.2) < 0.1;
+
+    const geo = applyWorldBoxUVs(new THREE.BoxGeometry(w.w, w.h, w.d), w.w, w.h, w.d, tileMetersMap[w.mat]);
+    const mesh = new THREE.Mesh(geo, matMap[w.mat]);
     mesh.position.set(w.x, w.y, w.z);
-    mesh.castShadow = w.castShadow ?? false;
-    mesh.receiveShadow = true;
+    if (isFreightBoxcar) {
+      // Custom detailed railcar replaces bare box visually while keeping exact collider & raycast!
+      mesh.visible = false;
+    } else if (isCentralCol) {
+      // Keep weathered dark steel core flush inside riveted H-beam column assembly
+      mesh.material = tex.darkConcreteWall;
+      mesh.castShadow = w.castShadow ?? false;
+      mesh.receiveShadow = true;
+    } else {
+      mesh.castShadow = w.castShadow ?? false;
+      mesh.receiveShadow = true;
+    }
     root.add(mesh);
     bulletMeshes.push(mesh);
 
@@ -181,27 +210,38 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     const group = new THREE.Group();
     group.position.set(d.x, d.height / 2, d.z);
     if (d.kind === 'blast') {
+      // Keep full 0..1 UVs on stenciled blast doors so "LOCKED SECTOR" never wraps/clips!
       const panel = new THREE.Mesh(new THREE.BoxGeometry(d.width, d.height, d.depth), tex.blastDoorMat);
       panel.castShadow = true;
       panel.receiveShadow = true;
       group.add(panel);
       bulletMeshes.push(panel);
     } else {
-      // Messy stacked rubble / wooden timber debris barricade
-      const base = new THREE.Mesh(new THREE.BoxGeometry(d.width * 0.96, d.height * 0.72, d.depth), tex.debrisMat);
-      base.position.y = -0.35;
+      // Grounded stacked timber/concrete debris barricade seated flush at floor y = 0!
+      const baseH = d.height * 0.78;
+      const base = new THREE.Mesh(
+        applyWorldBoxUVs(new THREE.BoxGeometry(d.width * 0.96, baseH, d.depth), d.width, baseH, d.depth, 2.0),
+        tex.debrisMat
+      );
+      base.position.y = baseH / 2 - d.height / 2;
       base.castShadow = true;
+      base.receiveShadow = true;
       group.add(base);
       bulletMeshes.push(base);
-      for (let i = 0; i < 4; i++) {
-        const plank = new THREE.Mesh(new THREE.BoxGeometry(d.width * 0.92, 0.24, 0.16), tex.woodPlankMat);
-        plank.position.set((Math.random() - 0.5) * 0.4, -0.7 + i * 0.62, (Math.random() - 0.5) * 0.25);
-        plank.rotation.z = (Math.random() - 0.5) * 0.28;
+      for (let i = 0; i < 6; i++) {
+        const pw = d.width * (0.72 + (i % 3) * 0.1);
+        const plank = new THREE.Mesh(
+          applyWorldBoxUVs(new THREE.BoxGeometry(pw, 0.22, 0.16), pw, 0.22, 0.16, 1.8),
+          tex.woodPlankMat
+        );
+        plank.position.set((Math.random() - 0.5) * 0.55, -d.height / 2 + 0.36 + i * 0.44, (Math.random() - 0.5) * 0.32);
+        plank.rotation.z = (Math.random() - 0.5) * 0.24;
+        plank.castShadow = true;
         group.add(plank);
       }
       // Subtle amber caution strip across debris
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(d.width * 0.85, 0.18, d.depth + 0.06), tex.hazardMat);
-      strip.position.y = 0.3;
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(d.width * 0.88, 0.16, d.depth + 0.08), tex.hazardMat);
+      strip.position.y = 0.28;
       group.add(strip);
     }
     root.add(group);
@@ -474,9 +514,9 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     maxZ: blueprint.packAPunch.z + 0.7,
   });
 
-  // 9) Main Power Switch
+  // 9) Main Power Switch (mounted flush against the concrete divider face at z = -6.65!)
   const psGroup = new THREE.Group();
-  psGroup.position.set(blueprint.powerSwitch.x, 1.55, blueprint.powerSwitch.z + 1.42);
+  psGroup.position.set(blueprint.powerSwitch.x, 1.55, blueprint.powerSwitch.z + 0.99);
   psGroup.rotation.y = blueprint.powerSwitch.rotY;
   const psBox = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.82, 0.24), tex.steelPlate);
   psGroup.add(psBox);
@@ -687,40 +727,10 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
   const dustPoints = new THREE.Points(dustGeo, dustMat);
   root.add(dustPoints);
 
-  // 14) Instanced Environmental Storytelling Props (1 draw call per prop type!)
-  const drumPositions = [
-    { x: -9.5, z: -5.4 }, { x: -8.6, z: -5.8 }, { x: 9.5, z: -5.4 },
-    { x: -14.6, z: -18.5 }, { x: -13.9, z: -19.4 }, { x: 14.8, z: -19.5 },
-  ];
-  const drumGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.96, 12);
-  const drumMat = new THREE.MeshStandardMaterial({ color: 0x6b281c, roughness: 0.62, metalness: 0.58 });
-  const drumInst = new THREE.InstancedMesh(drumGeo, drumMat, drumPositions.length);
-  drumInst.castShadow = true;
-  drumInst.receiveShadow = true;
-  const dummy = new THREE.Object3D();
-  drumPositions.forEach((dp, idx) => {
-    dummy.position.set(dp.x, 0.48, dp.z);
-    dummy.rotation.set(0, idx * 1.1, 0);
-    dummy.scale.setScalar(0.95 + (idx % 3) * 0.06);
-    dummy.updateMatrix();
-    drumInst.setMatrixAt(idx, dummy.matrix);
-  });
-  drumInst.instanceMatrix.needsUpdate = true;
-  root.add(drumInst);
-  bulletMeshes.push(drumInst);
-
-  // Subtle decorative crates near corners (instanced to 1 draw call!)
+  // 14) Keep exact static collision boxes for corner crates & invoke WorldDetail
+  // (real CC0 Poly Haven GLB barrels, crates, shelves, breaker boxes, lamps, CCTV, barriers!)
   const crateSpots = [{ x: -9.2, z: -4.2 }, { x: 9.2, z: -4.2 }, { x: -12, z: -20 }];
-  const crateGeo = trackGeo(new THREE.BoxGeometry(1.1, 1.1, 1.1));
-  const crateInst = new THREE.InstancedMesh(crateGeo, tex.woodPlankMat, crateSpots.length);
-  crateInst.castShadow = true;
-  crateInst.receiveShadow = true;
-  crateSpots.forEach((cs, idx) => {
-    dummy.position.set(cs.x, 0.55, cs.z);
-    dummy.rotation.set(0, 0.25, 0);
-    dummy.scale.setScalar(1);
-    dummy.updateMatrix();
-    crateInst.setMatrixAt(idx, dummy.matrix);
+  for (const cs of crateSpots) {
     staticColliders.push({
       minX: cs.x - 0.58,
       maxX: cs.x + 0.58,
@@ -729,15 +739,24 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
       minZ: cs.z - 0.58,
       maxZ: cs.z + 0.58,
     });
-  });
-  crateInst.instanceMatrix.needsUpdate = true;
-  root.add(crateInst);
-  bulletMeshes.push(crateInst);
+  }
 
-  // Track rayTex/rayMat/winGlowMat/wall-buy/perk/drum/pap/dust/trap materials for clean map disposal
+  const detailHandles = buildWorldDetail(
+    root,
+    blueprint,
+    tex,
+    enableDust,
+    staticColliders,
+    bulletMeshes,
+    trackGeo,
+    trackMat,
+    trackTex
+  );
+
+  // Track rayTex/rayMat/winGlowMat/pap/dust/trap materials for clean map disposal
   ownedTextures.push(rayTex);
-  ownedMats.push(winGlowMat, rayMat, beamMat, papCoreMat, statusMat, tipMat, arcMat, arcCoreMat, dustMat, drumMat);
-  ownedGeos.push(drumGeo, dustGeo, railGeo, collarGeo, tipGeo, sheathGeo, coreGeo);
+  ownedMats.push(winGlowMat, rayMat, beamMat, papCoreMat, statusMat, tipMat, arcMat, arcCoreMat, dustMat);
+  ownedGeos.push(dustGeo, railGeo, collarGeo, tipGeo, sheathGeo, coreGeo);
 
   // Bake `three-mesh-bvh` bounding trees on static bullet-testable meshes for O(log N) raycasts
   for (const bm of bulletMeshes) {
@@ -759,6 +778,8 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     tex.brickWall,
     tex.trenchGround,
     tex.steelPlate,
+    tex.rustyMetal,
+    tex.boxcarMetal,
     tex.blastDoorMat,
     tex.woodPlankMat,
     tex.sandbagMat,
@@ -772,6 +793,7 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     tex.smokeSpriteTex,
   ]);
   const dispose = (): void => {
+    detailHandles.dispose();
     const seenGeo = new Set<THREE.BufferGeometry>();
     const seenMat = new Set<THREE.Material>();
     const seenTex = new Set<THREE.Texture>();
@@ -837,7 +859,7 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
       lever: leverPivot,
       light: swLight,
       statusMat,
-      position: new THREE.Vector3(blueprint.powerSwitch.x, 1.55, blueprint.powerSwitch.z + 1.42),
+      position: new THREE.Vector3(blueprint.powerSwitch.x, 1.55, blueprint.powerSwitch.z + 0.99),
     },
     trap: {
       arcGroup,

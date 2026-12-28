@@ -1,0 +1,858 @@
+import * as THREE from 'three';
+import { MeshoptDecoder } from 'meshoptimizer';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { bindHeightFogToObject } from '../render/HeightFogShader';
+import type { AABB } from '../game/types';
+import type { MapBlueprint } from './MapData';
+import type { TextureFactory } from './TextureFactory';
+
+/**
+ * Re-computes Box-Projected UVs in real-world meters on any `BoxGeometry`
+ * so shared PBR materials tile uniformly across wide walls, narrow lintels,
+ * floors, and pillars without stretching or pixelation.
+ */
+export function applyWorldBoxUVs(
+  geo: THREE.BoxGeometry,
+  w: number,
+  h: number,
+  d: number,
+  tileMeters = 3.0
+): THREE.BoxGeometry {
+  const uv = geo.attributes.uv;
+  const norm = geo.attributes.normal;
+  const pos = geo.attributes.position;
+  if (!uv || !norm || !pos) return geo;
+
+  for (let i = 0; i < pos.count; i++) {
+    const nx = Math.abs(norm.getX(i));
+    const ny = Math.abs(norm.getY(i));
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+
+    if (nx > 0.5) {
+      uv.setXY(i, (z + d * 0.5) / tileMeters, (y + h * 0.5) / tileMeters);
+    } else if (ny > 0.5) {
+      uv.setXY(i, (x + w * 0.5) / tileMeters, (z + d * 0.5) / tileMeters);
+    } else {
+      uv.setXY(i, (x + w * 0.5) / tileMeters, (y + h * 0.5) / tileMeters);
+    }
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+/**
+ * Re-computes world-scaled UVs on a flat `PlaneGeometry` rotated onto XZ floor/ceiling.
+ */
+export function applyWorldPlaneUVs(
+  geo: THREE.PlaneGeometry,
+  w: number,
+  d: number,
+  tileMeters = 3.4
+): THREE.PlaneGeometry {
+  const uv = geo.attributes.uv;
+  if (!uv) return geo;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, (uv.getX(i) * w) / tileMeters, (uv.getY(i) * d) / tileMeters);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+export interface WorldDetailHandles {
+  dispose: () => void;
+}
+
+interface PropPlacement {
+  url: string;
+  targetHeight: number;
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  rotX?: number;
+  rotZ?: number;
+  scale?: number;
+  castShadow?: boolean;
+  /** Optional collision box added strictly only for floor props outside kiting lanes */
+  solidRadius?: number;
+  solidHeight?: number;
+}
+
+/**
+ * Builds rich, integrated-GPU-friendly architectural storytelling on top of Ashen Depot:
+ * - Instanced concrete baseboards, lower grime curbing & corner steel guards
+ * - Riveted industrial H-beam columns with concrete plinths, hazard wraps & cross-braces
+ * - Overhead steel trusses, galvanized HVAC ducting, conduit pipes & sagging power cables
+ * - Caged fluorescent tubes + downward volumetric light washes
+ * - Detailed steel door jambs, lintels & pulsing crimson emergency bulkhead beacons
+ * - Weathered green-rusted rail freight boxcar on twin steel rails & timber sleepers
+ * - Distant abandoned industrial skyline silhouettes against the moonlit fog
+ * - Glossy wet rainwater puddles, blood drag trails, oil stains & wall water-leak streaks
+ * - Async-loaded CC0 Poly Haven photoscanned industrial GLB props (meshopt + 512px WebP)
+ */
+export function buildWorldDetail(
+  root: THREE.Group,
+  blueprint: MapBlueprint,
+  tex: TextureFactory,
+  enableHighDetail: boolean,
+  staticColliders: AABB[],
+  bulletMeshes: THREE.Object3D[],
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  trackMat: <T extends THREE.Material>(m: T) => T,
+  trackTex: <T extends THREE.Texture>(t: T) => T
+): WorldDetailHandles {
+  let disposed = false;
+  const dummy = new THREE.Object3D();
+
+  // Shared industrial detail materials (reused across all instanced trim)
+  const darkIronMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x26292d,
+      roughness: 0.56,
+      metalness: 0.78,
+      envMapIntensity: 0.65,
+    })
+  );
+  const grimePlinthMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e2022,
+      roughness: 0.94,
+      metalness: 0.06,
+    })
+  );
+  const ductMetalMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x4c545b,
+      roughness: 0.48,
+      metalness: 0.72,
+      envMapIntensity: 0.62,
+    })
+  );
+  const beaconRedMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+    })
+  );
+  const beaconAmberMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+    })
+  );
+  const fluorMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xcbe4f5,
+    })
+  );
+
+  // 1) CONCRETE BASEBOARD CURBING & WALL PILASTER RIBS (1 draw call each!)
+  const trimEntries: { x: number; y: number; z: number; sx: number; sy: number; sz: number }[] = [];
+  for (const w of blueprint.walls) {
+    if (w.h < 2.2 || (w.w < 2.2 && w.d < 2.2)) continue;
+    // Skip central freight boxcar — it gets full custom railcar geometry below
+    if (Math.abs(w.z + 15.2) < 0.2 && w.w > 6) continue;
+    const alongX = w.w >= w.d;
+    const len = alongX ? w.w : w.d;
+    const thick = (alongX ? w.d : w.w) + 0.14;
+    trimEntries.push({
+      x: w.x,
+      y: 0.16,
+      z: w.z,
+      sx: alongX ? len : thick,
+      sy: 0.32,
+      sz: alongX ? thick : len,
+    });
+    // Mid-wall industrial dado rail / steel rub bar inside Loading Bay 04
+    if (w.z > -7.5 && w.h > 4.5) {
+      trimEntries.push({
+        x: w.x,
+        y: 1.18,
+        z: w.z,
+        sx: alongX ? len : thick - 0.04,
+        sy: 0.07,
+        sz: alongX ? thick - 0.04 : len,
+      });
+    }
+  }
+  if (trimEntries.length > 0) {
+    const unitBox = trackGeo(new THREE.BoxGeometry(1, 1, 1));
+    const trimInst = new THREE.InstancedMesh(unitBox, grimePlinthMat, trimEntries.length);
+    trimInst.receiveShadow = true;
+    trimEntries.forEach((e, i) => {
+      dummy.position.set(e.x, e.y, e.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(e.sx, e.sy, e.sz);
+      dummy.updateMatrix();
+      trimInst.setMatrixAt(i, dummy.matrix);
+    });
+    trimInst.instanceMatrix.needsUpdate = true;
+    root.add(trimInst);
+  }
+
+  // 2) HEAVY RIVETED INDUSTRIAL H-BEAM COLUMNS (replaces bare square steel pillars!)
+  const columnCoords = [
+    { x: -4.8, z: 2.2 },
+    { x: 4.8, z: 2.2 },
+  ];
+  const plinthGeo = trackGeo(applyWorldBoxUVs(new THREE.BoxGeometry(1.78, 0.42, 1.78), 1.78, 0.42, 1.78, 2.2));
+  const collarGeo = trackGeo(new THREE.BoxGeometry(1.62, 0.36, 1.62));
+  const flangeGeo = trackGeo(new THREE.BoxGeometry(1.6, 5.4, 0.16));
+  const cornerGeo = trackGeo(new THREE.BoxGeometry(0.14, 5.4, 0.14));
+  const braceGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.14, 2.2));
+  const capGeo = trackGeo(new THREE.BoxGeometry(1.78, 0.24, 1.78));
+  const pipeVertGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 5.2, 8));
+
+  for (const col of columnCoords) {
+    const cg = new THREE.Group();
+    cg.position.set(col.x, 0, col.z);
+
+    const plinth = new THREE.Mesh(plinthGeo, tex.darkConcreteWall);
+    plinth.position.y = 0.21;
+    plinth.receiveShadow = true;
+    cg.add(plinth);
+
+    const hazardWrap = new THREE.Mesh(collarGeo, tex.hazardMat);
+    hazardWrap.position.y = 0.62;
+    cg.add(hazardWrap);
+
+    const cap = new THREE.Mesh(capGeo, darkIronMat);
+    cap.position.y = 5.22;
+    cg.add(cap);
+
+    // Thick I-beam flanges & bolted corner angle-iron guards
+    for (const sz of [-0.76, 0.76]) {
+      const f = new THREE.Mesh(flangeGeo, darkIronMat);
+      f.position.set(0, 2.7, sz);
+      cg.add(f);
+    }
+    for (const sx of [-0.74, 0.74]) {
+      for (const sz of [-0.74, 0.74]) {
+        const angle = new THREE.Mesh(cornerGeo, tex.rustyMetal);
+        angle.position.set(sx, 2.7, sz);
+        cg.add(angle);
+      }
+    }
+    // Overhead steel gusset knee-braces tying columns cleanly into ceiling beams
+    for (const dir of [-1, 1]) {
+      const b = new THREE.Mesh(braceGeo, darkIronMat);
+      b.position.set(0, 4.72, dir * 1.12);
+      b.rotation.x = dir * 0.62;
+      cg.add(b);
+    }
+    // Vertical rusted conduit pipe running down inner face toward floor
+    const side = col.x < 0 ? 0.84 : -0.84;
+    const conduit = new THREE.Mesh(pipeVertGeo, tex.rustyMetal);
+    conduit.position.set(side, 2.6, 0.24);
+    cg.add(conduit);
+
+    root.add(cg);
+  }
+
+  // 3) HEAVY STEEL DOOR SURROUNDS, WARNING BEACONS & WINDOW FRAMES
+  const jambGeo = trackGeo(new THREE.BoxGeometry(0.28, 3.6, 0.92));
+  const lintelGeo = trackGeo(new THREE.BoxGeometry(5.2, 0.34, 0.98));
+  const beaconBoxGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.18, 0.22));
+  for (const d of blueprint.doors) {
+    const dg = new THREE.Group();
+    dg.position.set(d.x, 0, d.z);
+    for (const side of [-1, 1]) {
+      const jamb = new THREE.Mesh(jambGeo, darkIronMat);
+      jamb.position.set(side * (d.width / 2 - 0.08), d.height / 2 + 0.05, 0);
+      dg.add(jamb);
+    }
+    const lintel = new THREE.Mesh(lintelGeo, darkIronMat);
+    lintel.position.set(0, d.height + 0.08, 0);
+    dg.add(lintel);
+
+    // Subtle red emergency bulkhead warning lamp above locked sector gates
+    const bHousing = new THREE.Mesh(beaconBoxGeo, darkIronMat);
+    bHousing.position.set(d.width / 2 - 0.35, d.height + 0.32, 0.44);
+    dg.add(bHousing);
+    const bGlow = new THREE.Mesh(beaconBoxGeo, d.kind === 'blast' ? beaconRedMat : beaconAmberMat);
+    bGlow.scale.set(0.75, 0.65, 0.5);
+    bGlow.position.set(d.width / 2 - 0.35, d.height + 0.32, 0.52);
+    dg.add(bGlow);
+    root.add(dg);
+  }
+
+  // Industrial steel window frames, concrete sills & rusted vertical security mullions
+  for (const win of blueprint.windows) {
+    const wg = new THREE.Group();
+    const rotY = Math.atan2(win.dirX, win.dirZ);
+    wg.position.set(win.x, 0, win.z);
+    wg.rotation.y = rotY;
+
+    const sill = new THREE.Mesh(
+      trackGeo(applyWorldBoxUVs(new THREE.BoxGeometry(win.width + 0.55, 0.16, 0.96), win.width + 0.55, 0.16, 0.96, 2.5)),
+      tex.darkConcreteWall
+    );
+    sill.position.set(0, 1.02, 0);
+    wg.add(sill);
+
+    const head = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(win.width + 0.55, 0.2, 0.94)), darkIronMat);
+    head.position.set(0, 3.05, 0);
+    wg.add(head);
+
+    const sideFrameGeo = trackGeo(new THREE.BoxGeometry(0.18, 2.15, 0.92));
+    for (const s of [-1, 1]) {
+      const sf = new THREE.Mesh(sideFrameGeo, darkIronMat);
+      sf.position.set(s * (win.width / 2 + 0.08), 2.02, 0);
+      wg.add(sf);
+    }
+    // Thin vertical iron security bars recessed slightly behind wood planks
+    const barGeo = trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 2.05, 6));
+    for (let b = -1; b <= 1; b++) {
+      const bar = new THREE.Mesh(barGeo, tex.rustyMetal);
+      bar.position.set(b * (win.width * 0.27), 2.02, -0.26);
+      wg.add(bar);
+    }
+    root.add(wg);
+  }
+
+  // 4) INDUSTRIAL OVERHEAD CEILING STRUCTURE (Loading Bay 04 — kills pitch-black void!)
+  const bayFloor = blueprint.floors[0];
+  if (bayFloor && bayFloor.hasCeiling) {
+    const cy = bayFloor.ceilingY ?? 5.4;
+    const cg = new THREE.Group();
+
+    // Longitudinal I-beams connecting columns and walls
+    const longBeamGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.34, bayFloor.d));
+    for (const lx of [-4.8, 4.8]) {
+      const lb = new THREE.Mesh(longBeamGeo, darkIronMat);
+      lb.position.set(lx, cy - 0.18, bayFloor.z);
+      cg.add(lb);
+    }
+
+    // Center galvanized HVAC ventilation duct + vent register grates
+    const hvacGeo = trackGeo(new THREE.BoxGeometry(1.1, 0.56, bayFloor.d - 1.2));
+    const hvac = new THREE.Mesh(hvacGeo, ductMetalMat);
+    hvac.position.set(0, cy - 0.34, bayFloor.z);
+    cg.add(hvac);
+
+    const strapGeo = trackGeo(new THREE.BoxGeometry(1.22, 0.62, 0.09));
+    for (let sz = -5.5; sz <= 9.5; sz += 3.0) {
+      const st = new THREE.Mesh(strapGeo, darkIronMat);
+      st.position.set(0, cy - 0.34, sz);
+      cg.add(st);
+    }
+
+    // Twin overhead conduit pipe runs flanking the central aisle
+    const pipeRunGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.06, bayFloor.d - 0.6, 8));
+    for (const px of [-8.2, -7.85, 7.85, 8.2]) {
+      const pipe = new THREE.Mesh(pipeRunGeo, tex.rustyMetal);
+      pipe.rotation.x = Math.PI / 2;
+      pipe.position.set(px, cy - 0.58, bayFloor.z);
+      cg.add(pipe);
+    }
+
+    // Caged industrial fluorescent light tubes (subtle cool blue-white readability!)
+    const tubeGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.06, 1.5));
+    const housingGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.12, 1.66));
+    const fluorSpots = [
+      { x: -4.8, z: 6.2 },
+      { x: 4.8, z: 6.2 },
+      { x: -4.8, z: -2.6 },
+      { x: 4.8, z: -2.6 },
+    ];
+    for (const fs of fluorSpots) {
+      const h = new THREE.Mesh(housingGeo, darkIronMat);
+      h.position.set(fs.x, cy - 0.42, fs.z);
+      cg.add(h);
+      const t = new THREE.Mesh(tubeGeo, fluorMat);
+      t.position.set(fs.x, cy - 0.49, fs.z);
+      cg.add(t);
+    }
+
+    // Sagging catenary power cables sweeping between pillars and walls
+    if (enableHighDetail) {
+      const cableCurves = [
+        [new THREE.Vector3(-10.8, 4.35, -2.5), new THREE.Vector3(-7.6, 3.65, -0.2), new THREE.Vector3(-4.8, 4.28, 2.2)],
+        [new THREE.Vector3(10.8, 4.35, -2.5), new THREE.Vector3(7.6, 3.72, -0.1), new THREE.Vector3(4.8, 4.28, 2.2)],
+        [new THREE.Vector3(-4.8, 4.5, 2.2), new THREE.Vector3(0, 4.05, 4.4), new THREE.Vector3(4.8, 4.5, 2.2)],
+        [new THREE.Vector3(-4.8, 4.35, 2.2), new THREE.Vector3(-4.8, 3.75, -2.4), new THREE.Vector3(-4.8, 4.25, -6.7)],
+        [new THREE.Vector3(4.8, 4.35, 2.2), new THREE.Vector3(4.8, 3.7, -2.4), new THREE.Vector3(4.8, 4.25, -6.7)],
+      ];
+      for (const pts of cableCurves) {
+        const curve = new THREE.QuadraticBezierCurve3(pts[0], pts[1], pts[2]);
+        const cGeo = trackGeo(new THREE.TubeGeometry(curve, 12, 0.024, 5, false));
+        const cable = new THREE.Mesh(cGeo, darkIronMat);
+        cg.add(cable);
+      }
+    }
+
+    root.add(cg);
+  }
+
+  // 5) DETAILED DERAILED FREIGHT BOXCAR & RAILWAY TRACKS (Ashen Switchyard centerpiece!)
+  buildFreightBoxcar(root, tex, darkIronMat, beaconRedMat, trackGeo, trackMat);
+
+  // 6) DISTANT INDUSTRIAL SKYLINE SILHOUETTES (gives terrifying depth outside open Switchyard!)
+  const silhouetteMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x05080d,
+    })
+  );
+  const skylineSpecs = [
+    { x: -24, z: -38, w: 12, h: 16, d: 6 },
+    { x: -10, z: -42, w: 16, h: 11, d: 8 },
+    { x: 11, z: -40, w: 14, h: 19, d: 7 },
+    { x: 26, z: -36, w: 11, h: 13, d: 6 },
+    { x: -28, z: -12, w: 6, h: 14, d: 18 },
+    { x: 29, z: -14, w: 6, h: 12, d: 20 },
+  ];
+  for (const s of skylineSpecs) {
+    const b = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(s.w, s.h, s.d)), silhouetteMat);
+    b.position.set(s.x, s.h / 2 - 0.2, s.z);
+    root.add(b);
+  }
+  // Broken industrial smokestacks
+  for (const st of [{ x: -16, z: -39, h: 24 }, { x: 18, z: -38, h: 27 }]) {
+    const stack = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.1, 1.8, st.h, 8)), silhouetteMat);
+    stack.position.set(st.x, st.h / 2 - 0.2, st.z);
+    root.add(stack);
+  }
+
+  // 7) WET RAINWATER PUDDLES, BLOOD TRAILS, OIL SPILLS & WALL LEAK STREAKS
+  buildDecalsAndPuddles(root, trackGeo, trackMat, trackTex);
+
+  // 8) ASYNC CC0 POLY HAVEN INDUSTRIAL HORROR PROPS (skip on Low preset for weak laptops!)
+  if (enableHighDetail) {
+    loadAndPlaceProps(root, staticColliders, bulletMeshes, () => disposed);
+  }
+
+  return {
+    dispose: () => {
+      disposed = true;
+    },
+  };
+}
+
+function buildFreightBoxcar(
+  root: THREE.Group,
+  tex: TextureFactory,
+  darkIronMat: THREE.Material,
+  beaconRedMat: THREE.Material,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  _trackMat: <T extends THREE.Material>(m: T) => T
+): void {
+  const cx = 0;
+  const cz = -15.2;
+
+  // Twin steel railway rails & timber sleepers spanning entire Switchyard width
+  const railGeo = trackGeo(new THREE.BoxGeometry(33.2, 0.14, 0.1));
+  for (const rz of [-1.05, 1.05]) {
+    const rail = new THREE.Mesh(railGeo, tex.rustyMetal);
+    rail.position.set(cx, 0.08, cz + rz);
+    root.add(rail);
+  }
+  const sleeperCount = 26;
+  const sleeperGeo = trackGeo(new THREE.BoxGeometry(0.26, 0.08, 2.75));
+  const sleeperInst = new THREE.InstancedMesh(sleeperGeo, tex.woodPlankMat, sleeperCount);
+  sleeperInst.receiveShadow = true;
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < sleeperCount; i++) {
+    dummy.position.set(-15.5 + i * 1.24, 0.04, cz);
+    dummy.rotation.set(0, (i % 5 === 0 ? 0.02 : 0), 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    sleeperInst.setMatrixAt(i, dummy.matrix);
+  }
+  sleeperInst.instanceMatrix.needsUpdate = true;
+  root.add(sleeperInst);
+
+  // Corrugated green-rusted steel boxcar shell sitting on bogies (matches 7.4x3.0x2.6 collider!)
+  const car = new THREE.Group();
+  car.position.set(cx, 0, cz);
+
+  const shellGeo = trackGeo(applyWorldBoxUVs(new THREE.BoxGeometry(7.36, 2.28, 2.56), 7.36, 2.28, 2.56, 2.8));
+  const shell = new THREE.Mesh(shellGeo, tex.boxcarMetal);
+  shell.position.y = 1.78;
+  shell.castShadow = true;
+  shell.receiveShadow = true;
+  car.add(shell);
+
+  // Undercarriage frame & 8 flanged steel wheels seated cleanly on rails
+  const chassis = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.45, 0.24, 2.38)), darkIronMat);
+  chassis.position.y = 0.56;
+  car.add(chassis);
+
+  const wheelGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.32, 0.14, 12));
+  const wheelXs = [-2.6, -1.75, 1.75, 2.6];
+  for (const wx of wheelXs) {
+    for (const wz of [-1.05, 1.05]) {
+      const wheel = new THREE.Mesh(wheelGeo, tex.rustyMetal);
+      wheel.rotation.x = Math.PI / 2;
+      wheel.position.set(wx, 0.36, wz);
+      car.add(wheel);
+    }
+  }
+
+  // Corrugated vertical steel ribs along both long sides
+  const ribGeo = trackGeo(new THREE.BoxGeometry(0.11, 2.2, 0.08));
+  for (let rx = -3.4; rx <= 3.45; rx += 0.85) {
+    if (Math.abs(rx) < 0.7) continue; // sliding door gap
+    for (const rz of [-1.3, 1.3]) {
+      const rib = new THREE.Mesh(ribGeo, tex.rustyMetal);
+      rib.position.set(rx, 1.78, rz);
+      car.add(rib);
+    }
+  }
+
+  // Recessed sliding cargo door panels & top/bottom tracks
+  const doorGeo = trackGeo(new THREE.BoxGeometry(1.75, 2.02, 0.12));
+  const doorTrackGeo = trackGeo(new THREE.BoxGeometry(4.2, 0.09, 0.16));
+  for (const sz of [-1, 1]) {
+    const door = new THREE.Mesh(doorGeo, darkIronMat);
+    door.position.set(0.28, 1.74, sz * 1.31);
+    car.add(door);
+    const dt = new THREE.Mesh(doorTrackGeo, tex.rustyMetal);
+    dt.position.set(0, 2.8, sz * 1.33);
+    car.add(dt);
+  }
+
+  // Curved steel roof cap & raised wooden/steel catwalk
+  const roof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.52, 0.14, 2.72)), tex.rustyMetal);
+  roof.position.y = 2.94;
+  car.add(roof);
+  const catwalk = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.9, 0.06, 0.65)), tex.woodPlankMat);
+  catwalk.position.y = 3.04;
+  car.add(catwalk);
+
+  // Hazard end-bumper strips + crimson tail warning beacon
+  const endHazGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.28, 2.58));
+  for (const ex of [-3.72, 3.72]) {
+    const eh = new THREE.Mesh(endHazGeo, tex.hazardMat);
+    eh.position.set(ex, 0.62, 0);
+    car.add(eh);
+  }
+  const lamp = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.09, 8, 8)), beaconRedMat);
+  lamp.position.set(3.75, 1.45, 0.88);
+  car.add(lamp);
+
+  root.add(car);
+}
+
+function makeDecalCanvas(
+  kind: 'puddle' | 'blood_pool' | 'blood_trail' | 'oil' | 'leak'
+): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = kind === 'leak' ? 128 : 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, c.width, c.height);
+
+  if (kind === 'puddle') {
+    // Organic multi-lobe thin rainwater film (zero dark oval blob edges!)
+    ctx.save();
+    for (let i = 0; i < 11; i++) {
+      const a = (i / 11) * Math.PI * 2 + Math.sin(i * 2.7) * 0.35;
+      const dist = 22 + ((i * 37) % 44);
+      const rx = 38 + ((i * 23) % 34);
+      const ry = 26 + ((i * 19) % 28);
+      const cx = 128 + Math.cos(a) * dist;
+      const cy = 128 + Math.sin(a) * dist * 0.78;
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(rx, ry));
+      g.addColorStop(0, 'rgba(38, 52, 68, 0.36)');
+      g.addColorStop(0.55, 'rgba(26, 36, 48, 0.18)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, a * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (kind === 'blood_pool') {
+    ctx.fillStyle = 'rgba(72, 10, 12, 0.86)';
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.ellipse(128 + Math.cos(a) * 24, 128 + Math.sin(a) * 20, 62 - i * 4, 48 - i * 3, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const g = ctx.createRadialGradient(128, 128, 12, 128, 128, 105);
+    g.addColorStop(0, 'rgba(46, 4, 6, 0.9)');
+    g.addColorStop(0.65, 'rgba(78, 12, 14, 0.55)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+  } else if (kind === 'blood_trail') {
+    for (let i = 0; i < 16; i++) {
+      const y = 16 + i * 14;
+      const spread = 14 + Math.sin(i * 1.9) * 8;
+      ctx.fillStyle = `rgba(68, 9, 11, ${0.42 + (i % 3) * 0.14})`;
+      ctx.beginPath();
+      ctx.ellipse(128 + Math.sin(i * 2.1) * 18, y, spread * 1.4, spread * 0.9, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'oil') {
+    const g = ctx.createRadialGradient(128, 128, 12, 128, 128, 110);
+    g.addColorStop(0, 'rgba(8, 10, 14, 0.88)');
+    g.addColorStop(0.5, 'rgba(18, 16, 20, 0.65)');
+    g.addColorStop(0.85, 'rgba(20, 24, 30, 0.24)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+  } else {
+    // Vertical damp rust / grime leak streak on walls
+    for (let i = 0; i < 9; i++) {
+      const x = 14 + i * 12;
+      const h = 90 + ((i * 57) % 155);
+      const lg = ctx.createLinearGradient(x, 0, x, h);
+      lg.addColorStop(0, 'rgba(24, 18, 14, 0.72)');
+      lg.addColorStop(0.55, 'rgba(38, 22, 16, 0.36)');
+      lg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(x, 0, 7 + (i % 3) * 3, h);
+    }
+  }
+  return c;
+}
+
+function buildDecalsAndPuddles(
+  root: THREE.Group,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  trackMat: <T extends THREE.Material>(m: T) => T,
+  trackTex: <T extends THREE.Texture>(t: T) => T
+): void {
+  const mkTex = (kind: 'puddle' | 'blood_pool' | 'blood_trail' | 'oil' | 'leak'): THREE.CanvasTexture => {
+    const t = new THREE.CanvasTexture(makeDecalCanvas(kind));
+    t.colorSpace = THREE.SRGBColorSpace;
+    return trackTex(t);
+  };
+
+  const puddleTex = mkTex('puddle');
+  const bloodTex = mkTex('blood_pool');
+  const trailTex = mkTex('blood_trail');
+  const oilTex = mkTex('oil');
+  const leakTex = mkTex('leak');
+
+  const puddleMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: puddleTex,
+      transparent: true,
+      opacity: 0.62,
+      roughness: 0.04,
+      metalness: 0.58,
+      envMapIntensity: 1.75,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+  );
+  const bloodMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: bloodTex,
+      transparent: true,
+      roughness: 0.28,
+      metalness: 0.12,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    })
+  );
+  const trailMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: trailTex,
+      transparent: true,
+      roughness: 0.35,
+      metalness: 0.08,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    })
+  );
+  const oilMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: oilTex,
+      transparent: true,
+      roughness: 0.14,
+      metalness: 0.32,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+  );
+  const leakMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: leakTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.65,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+  );
+
+  const flatQuad = trackGeo(new THREE.PlaneGeometry(1, 1));
+  const placeFloor = (mat: THREE.Material, x: number, z: number, sx: number, sz: number, rot = 0, y = 0.015) => {
+    const m = new THREE.Mesh(flatQuad, mat);
+    m.rotation.x = -Math.PI / 2;
+    m.rotation.z = rot;
+    m.position.set(x, y, z);
+    m.scale.set(sx, sz, 1);
+    root.add(m);
+  };
+
+  // Glossy rainwater puddles reflecting red/amber lamps & cold moonlight
+  placeFloor(puddleMat, -1.6, 1.4, 3.6, 2.8, 0.3, 0.014);
+  placeFloor(puddleMat, 6.9, 1.8, 3.1, 2.4, -0.5, 0.014);
+  placeFloor(puddleMat, -2.2, -3.9, 2.6, 2.0, 0.8, 0.014);
+  placeFloor(puddleMat, -5.8, -12.6, 4.4, 3.2, 0.2, 0.016);
+  placeFloor(puddleMat, 6.5, -18.2, 4.2, 3.0, -0.7, 0.016);
+  placeFloor(puddleMat, 0.5, -10.8, 3.4, 2.4, 0.4, 0.016);
+
+  // Oil spills near boxcar, drums & columns
+  placeFloor(oilMat, -8.8, -5.2, 2.2, 1.9, 0.4, 0.013);
+  placeFloor(oilMat, 8.9, -5.0, 2.4, 2.1, -0.6, 0.013);
+  placeFloor(oilMat, 4.2, 2.8, 1.8, 1.6, 1.2, 0.013);
+  placeFloor(oilMat, -3.4, -15.6, 2.8, 2.0, 0.2, 0.015);
+
+  // Environmental horror storytelling: blood pools & drag trails from breached windows
+  placeFloor(bloodMat, -8.1, 2.0, 2.2, 2.0, 0.5, 0.019);
+  placeFloor(bloodMat, 0.4, 8.2, 2.4, 2.0, -0.8, 0.019);
+  placeFloor(bloodMat, -5.0, -5.4, 2.6, 2.2, 0.3, 0.019);
+  placeFloor(bloodMat, 8.2, -19.8, 2.5, 2.1, 1.4, 0.019);
+  placeFloor(trailMat, -6.5, 1.8, 1.4, 3.8, -1.45, 0.02);
+  placeFloor(trailMat, -4.8, -2.5, 1.3, 4.4, 0.12, 0.02);
+  placeFloor(trailMat, 0.2, 6.2, 1.4, 3.6, 0.08, 0.02);
+
+  // Wall moisture & rust leak streaks along Loading Bay divider & walls
+  const leakSpots: { x: number; y: number; z: number; w: number; h: number; ry: number }[] = [
+    { x: -1.8, y: 3.4, z: -6.62, w: 1.5, h: 3.4, ry: 0 },
+    { x: 2.0, y: 3.8, z: -6.62, w: 1.2, h: 3.0, ry: 0 },
+    { x: -10.62, y: 3.6, z: -1.6, w: 1.6, h: 3.2, ry: Math.PI / 2 },
+    { x: 10.62, y: 3.5, z: 5.4, w: 1.4, h: 2.8, ry: -Math.PI / 2 },
+    { x: -6.8, y: 3.7, z: 10.62, w: 1.8, h: 3.0, ry: Math.PI },
+    { x: 7.2, y: 3.6, z: 10.62, w: 1.5, h: 2.8, ry: Math.PI },
+  ];
+  for (const l of leakSpots) {
+    const m = new THREE.Mesh(flatQuad, leakMat);
+    m.position.set(l.x, l.y, l.z);
+    m.rotation.y = l.ry;
+    m.scale.set(l.w, l.h, 1);
+    root.add(m);
+  }
+}
+
+/**
+ * Loads the 9 real CC0 Poly Haven photoscanned industrial GLB props asynchronously
+ * (meshopt + 512px WebP, ~1.13 MB total) and places them flush around Ashen Depot.
+ * Zero collision breakage on kiting lanes — non-blocking on initial boot!
+ */
+function loadAndPlaceProps(
+  root: THREE.Group,
+  _staticColliders: AABB[],
+  _bulletMeshes: THREE.Object3D[],
+  isDisposed: () => boolean
+): void {
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+
+  const placements: PropPlacement[] = [
+    // Rusted oil drums (replacing flat red cylinders!)
+    { url: './models/props/prop_barrel.glb', targetHeight: 0.92, x: -9.85, y: 0, z: -5.45, rotY: 0.4, castShadow: true },
+    { url: './models/props/prop_barrel.glb', targetHeight: 0.88, x: -9.05, y: 0, z: -5.95, rotY: 2.1, castShadow: true },
+    { url: './models/props/prop_barrel.glb', targetHeight: 0.92, x: 9.75, y: 0, z: -5.4, rotY: 1.2, castShadow: true },
+    { url: './models/props/prop_barrel.glb', targetHeight: 0.92, x: -14.7, y: 0, z: -18.5, rotY: 0.7 },
+    { url: './models/props/prop_barrel.glb', targetHeight: 0.9, x: -13.9, y: 0, z: -19.4, rotY: 3.0 },
+    { url: './models/props/prop_barrel.glb', targetHeight: 0.92, x: 14.9, y: 0, z: -19.5, rotY: 1.8 },
+
+    // Weathered wooden shipping crates (replacing bare cubes!)
+    { url: './models/props/prop_crate.glb', targetHeight: 0.92, x: -9.2, y: 0, z: -4.2, rotY: 0.25, castShadow: true },
+    { url: './models/props/prop_crate.glb', targetHeight: 0.92, x: 9.2, y: 0, z: -4.2, rotY: -0.22, castShadow: true },
+    { url: './models/props/prop_crate.glb', targetHeight: 0.92, x: -12.0, y: 0, z: -20.0, rotY: 0.18 },
+    { url: './models/props/prop_crate.glb', targetHeight: 0.68, x: -9.1, y: 0.92, z: -4.18, rotY: 0.55 },
+
+    // Industrial steel shelving pushed flush against non-blocking side walls
+    { url: './models/props/prop_shelves.glb', targetHeight: 2.15, x: -10.22, y: 0, z: -0.8, rotY: Math.PI / 2 },
+    { url: './models/props/prop_shelves.glb', targetHeight: 2.15, x: 10.22, y: 0, z: 4.8, rotY: -Math.PI / 2 },
+    { url: './models/props/prop_shelves.glb', targetHeight: 2.15, x: 16.15, y: 0, z: -18.0, rotY: -Math.PI / 2 },
+
+    // Rusted industrial electrical breaker boxes mounted cleanly away from interactive switch
+    // Also adjust barrel/crate/powerbox vertical spacing on pillar faces
+    { url: './models/props/prop_powerbox.glb', targetHeight: 0.72, x: 2.38, y: 1.38, z: -6.58, rotY: 0 },
+    { url: './models/props/prop_powerbox.glb', targetHeight: 0.72, x: 8.65, y: 1.25, z: -7.42, rotY: Math.PI },
+    { url: './models/props/prop_powerbox.glb', targetHeight: 0.64, x: -4.02, y: 1.42, z: 2.2, rotY: Math.PI / 2 },
+    { url: './models/props/prop_powerbox.glb', targetHeight: 0.64, x: 4.02, y: 1.42, z: 2.2, rotY: -Math.PI / 2 },
+
+    // Security CCTV cameras mounted cleanly in front of wall face, tilted down watching the bay
+    { url: './models/props/prop_cctv.glb', targetHeight: 0.34, x: -2.4, y: 3.85, z: -6.42, rotX: 0.18, rotY: 0.32 },
+    { url: './models/props/prop_cctv.glb', targetHeight: 0.34, x: 2.4, y: 3.85, z: -6.42, rotX: 0.18, rotY: -0.32 },
+    { url: './models/props/prop_cctv.glb', targetHeight: 0.34, x: 9.8, y: 3.9, z: 9.8, rotX: 0.18, rotY: -2.35 },
+
+    // Real caged hanging industrial lamps positioned along Loading Bay lighting line (clears HVAC duct!)
+    { url: './models/props/prop_lamp_hanging.glb', targetHeight: 0.68, x: 0, y: 4.18, z: 3.5, rotY: 0 },
+    { url: './models/props/prop_lamp_hanging.glb', targetHeight: 0.68, x: -6.5, y: 4.55, z: -3.2, rotY: 0.5 },
+    { url: './models/props/prop_lamp_hanging.glb', targetHeight: 0.68, x: 6.5, y: 4.55, z: -3.2, rotY: -0.5 },
+
+    // Military ammo tins & vintage first-aid box grounded on crates / shelves near wall-buys!
+    { url: './models/props/prop_med_box.glb', targetHeight: 0.32, x: -9.85, y: 0.88, z: -4.15, rotY: 0.9 },
+    { url: './models/props/prop_ammo_box.glb', targetHeight: 0.28, x: -10.18, y: 0.98, z: -2.3, rotY: 0.4 },
+    { url: './models/props/prop_ammo_box.glb', targetHeight: 0.28, x: 9.25, y: 0.92, z: -4.15, rotY: -0.5 },
+    { url: './models/props/prop_ammo_box.glb', targetHeight: 0.28, x: 10.18, y: 0.98, z: 4.8, rotY: 1.4 },
+
+    // Weathered concrete jersey barriers framing Switchyard flanks (non-blocking perimeter edge)
+    { url: './models/props/prop_barrier.glb', targetHeight: 0.86, x: -15.3, y: 0, z: -14.2, rotY: Math.PI / 2 },
+    { url: './models/props/prop_barrier.glb', targetHeight: 0.86, x: 15.3, y: 0, z: -16.8, rotY: -Math.PI / 2 },
+    { url: './models/props/prop_barrier.glb', targetHeight: 0.86, x: -11.4, y: 0, z: -22.0, rotY: 0.1 },
+    { url: './models/props/prop_barrier.glb', targetHeight: 0.86, x: 12.2, y: 0, z: -21.9, rotY: -0.08 },
+  ];
+
+  // Deduplicate downloads: each unique GLB fetched & normalized ONCE, then cloned cleanly!
+  const cache = new Map<string, Promise<THREE.Group | null>>();
+  const fetchBase = (url: string): Promise<THREE.Group | null> => {
+    let p = cache.get(url);
+    if (!p) {
+      p = new Promise((resolve) => {
+        loader.load(
+          url,
+          (gltf) => {
+            const g = new THREE.Group();
+            const scene = gltf.scene;
+            scene.traverse((obj) => {
+              if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+                obj.material.roughness = Math.max(0.55, obj.material.roughness);
+                obj.material.envMapIntensity = 0.58;
+                obj.material.color.multiplyScalar(0.84);
+              }
+            });
+            bindHeightFogToObject(scene);
+            g.add(scene);
+            resolve(g);
+          },
+          undefined,
+          (err) => {
+            console.warn(`[WorldDetail] Failed to load ${url}:`, err);
+            resolve(null);
+          }
+        );
+      });
+      cache.set(url, p);
+    }
+    return p;
+  };
+
+  for (const pl of placements) {
+    void fetchBase(pl.url).then((base) => {
+      if (!base || isDisposed()) return;
+      const clone = base.clone(true);
+      clone.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(clone);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const safeH = Math.max(0.001, size.y);
+      const s = (pl.targetHeight / safeH) * (pl.scale ?? 1);
+      clone.scale.setScalar(s);
+      clone.position.set(pl.x, pl.y - box.min.y * s, pl.z);
+      clone.rotation.set(pl.rotX ?? 0, pl.rotY, pl.rotZ ?? 0);
+      clone.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = Boolean(pl.castShadow);
+          obj.receiveShadow = true;
+        }
+      });
+      root.add(clone);
+    });
+  }
+}

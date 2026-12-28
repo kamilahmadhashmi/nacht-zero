@@ -291,6 +291,38 @@ nacht-zero/
 
 ---
 
+## VISUAL ASSETS & OPEN-SOURCE INSPIRATION
+
+Every added environment prop and photoscanned material in the **PROJECT NIGHTMARE** visual overhaul is **CC0 1.0 Public Domain**, optimized via `@gltf-transform/cli` (`EXT_meshopt_compression` + 512px WebP textures, **`~1.13 MB`** total across all 9 props) and PIL JPEG optimization for integrated-GPU performance.
+
+### CC0 1.0 Environment Props (`public/models/props/`)
+
+| Asset | Source URL | Creator(s) | License | Integration & Modifications |
+| :--- | :--- | :--- | :--- | :--- |
+| `prop_barrel.glb` (`Barrel_01`) | [polyhaven.com/a/Barrel_01](https://polyhaven.com/a/Barrel_01) | Jorge Camacho | CC0 1.0 | Loading Bay corners & Switchyard flanks (replaces primitive red cylinders); simplified `0.35`, 512px WebP + meshopt (`112.7 KB`) |
+| `prop_crate.glb` (`wooden_crate_01`) | [polyhaven.com/a/wooden_crate_01](https://polyhaven.com/a/wooden_crate_01) | James Ray Cock | CC0 1.0 | Corner cargo stacks matching static crate colliders; simplified `0.45`, 512px WebP + meshopt (`110.8 KB`) |
+| `prop_powerbox.glb` (`power_box_01`) | [polyhaven.com/a/power_box_01](https://polyhaven.com/a/power_box_01) | Rico Cilliers, Yann Kervran | CC0 1.0 | Mounted beside divider wall, Arc Trap switch & central H-columns; simplified `0.35`, 512px WebP + meshopt (`167.8 KB`) |
+| `prop_lamp_hanging.glb` (`hanging_industrial_lamp`) | [polyhaven.com/a/hanging_industrial_lamp](https://polyhaven.com/a/hanging_industrial_lamp) | Kuutti Siitonen | CC0 1.0 | Overhead caged industrial lamp fixtures clearing central HVAC duct; simplified `0.35`, 512px WebP + meshopt (`167.4 KB`) |
+| `prop_cctv.glb` (`security_camera_01`) | [polyhaven.com/a/security_camera_01](https://polyhaven.com/a/security_camera_01) | Alexander Otterbeck, Yann Kervran | CC0 1.0 | Wall-mounted above locked sector doors & bay corner, tilted downward; simplified `0.4`, 512px WebP + meshopt (`106.3 KB`) |
+| `prop_shelves.glb` (`steel_frame_shelves_01`) | [polyhaven.com/a/steel_frame_shelves_01](https://polyhaven.com/a/steel_frame_shelves_01) | James Ray Cock | CC0 1.0 | Flush warehouse shelving along non-blocking side walls; simplified `0.4`, 512px WebP + meshopt (`65.3 KB`) |
+| `prop_ammo_box.glb` (`ammo_box`) | [polyhaven.com/a/ammo_box](https://polyhaven.com/a/ammo_box) | DanKit | CC0 1.0 | Military ammo tins on crates & shelves near wall-buys; simplified `0.4`, 512px WebP + meshopt (`63.0 KB`) |
+| `prop_med_box.glb` (`medical_box`) | [polyhaven.com/a/medical_box](https://polyhaven.com/a/medical_box) | Ulan Cabanilla | CC0 1.0 | Vintage medical crate beneath `[H]` Health Kit wall-buy; simplified `0.4`, 512px WebP + meshopt (`101.7 KB`) |
+| `prop_barrier.glb` (`concrete_road_barrier`) | [polyhaven.com/a/concrete_road_barrier](https://polyhaven.com/a/concrete_road_barrier) | Amal Kumar | CC0 1.0 | Weathered jersey barriers along Switchyard flanks; simplified `0.08`, 512px WebP + meshopt (`128.9 KB`) |
+
+### CC0 1.0 Photoscanned PBR Textures (`public/textures/`)
+
+| Texture Set | Source URL | Creator(s) | License | Integration & Modifications |
+| :--- | :--- | :--- | :--- | :--- |
+| `floor_worn` (`concrete_floor_worn_001`) | [polyhaven.com/a/concrete_floor_worn_001](https://polyhaven.com/a/concrete_floor_worn_001) | Dimitrios Savva, Rico Cilliers | CC0 1.0 | Loading Bay 04 cracked industrial concrete floor with world-scaled meter UVs (`3.4m` tile) |
+| `rusty_metal` (`rusty_metal_02`) | [polyhaven.com/a/rusty_metal_02](https://polyhaven.com/a/rusty_metal_02) | Rob Tuytel | CC0 1.0 | Overhead steel trusses, conduit pipes, window security bars, boxcar ribs/rails; JPEG-compressed (`q=78`) |
+| `boxcar_metal` (`green_metal_rust`) | [polyhaven.com/a/green_metal_rust](https://polyhaven.com/a/green_metal_rust) | Rob Tuytel | CC0 1.0 | Corrugated weathered rail freight boxcar body in Ashen Switchyard; JPEG-compressed (`q=78`) |
+
+### Procedural Architecture & Storytelling (`src/world/WorldDetail.ts`)
+- World-scaled box/plane UV projection (`applyWorldBoxUVs`, `applyWorldPlaneUVs`) eliminating stretched brick/concrete across walls while preserving `0..1` UVs on stenciled blast doors.
+- Instanced concrete baseboard curbing & dado rails, riveted H-beam columns with concrete plinths/hazard collars/gusset knee-braces, steel door surrounds with emergency beacons, overhead HVAC ducting, sagging catenary cables, fluorescent tube fixtures, detailed freight boxcar on twin rails & timber sleepers, distant industrial skyline silhouettes, thin glossy rainwater sheen puddles, blood drag trails, oil stains, and wall moisture leak streaks.
+
+---
+
 ## Inspiration & Credits
 
 this project is an **independent original implementation** built from scratch in TypeScript and Three.js without copying proprietary source code or assets. Publicly documented survival mechanics (points economy, perks, Mystery Box, Pack-a-Punch, power-ups, barricades, and round progression) informed the design.

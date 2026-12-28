@@ -426,9 +426,10 @@ export class GameEngine {
     this.muzzleLight.position.set(0.2, -0.1, -0.9);
     this.camera.add(this.muzzleLight);
     // Subtle player tactical headlamp so dark corners, zombies & gun steel stay richly legible!
-    const headlamp = new THREE.SpotLight(0xfff1d6, 26, 24, 0.62, 0.72, 1.15);
-    headlamp.position.set(0.18, -0.14, 0);
-    headlamp.target.position.set(0, -0.12, -10);
+    const headlamp = new THREE.SpotLight(0xffe8c2, 19, 25, 0.56, 0.78, 1.25);
+    // Positioned ahead of the first-person viewmodel so it illuminates the bunker/enemies without blowing out the gun/hands!
+    headlamp.position.set(0.12, -0.06, -0.78);
+    headlamp.target.position.set(0, -0.14, -11);
     this.headlamp = headlamp;
     this.camera.add(headlamp);
     this.camera.add(headlamp.target);
@@ -1305,23 +1306,25 @@ export class GameEngine {
       .filter((c) => c instanceof THREE.HemisphereLight || c instanceof THREE.AmbientLight || c instanceof THREE.DirectionalLight)
       .forEach((l) => this.scene.remove(l));
 
-    this.ambientLight = new THREE.AmbientLight(this.blueprint.ambientColor, this.blueprint.ambientIntensity * 0.42);
-    this.hemiLight = new THREE.HemisphereLight(this.blueprint.hemiSky, this.blueprint.hemiGround, this.blueprint.hemiIntensity * 0.36);
+    this.ambientLight = new THREE.AmbientLight(this.blueprint.ambientColor, this.blueprint.ambientIntensity * 0.28);
+    this.hemiLight = new THREE.HemisphereLight(this.blueprint.hemiSky, this.blueprint.hemiGround, this.blueprint.hemiIntensity * 0.26);
     this.scene.add(this.ambientLight);
     this.scene.add(this.hemiLight);
     this.rebuildGroundFogSheets();
     // Cool moon directional key light casting crisp courtyard shadows
-    const moon = new THREE.DirectionalLight(0x8bb6e8, 0.95);
+    const moon = new THREE.DirectionalLight(0x8bb6e8, 1.15);
     moon.position.set(16, 28, -22);
     if (this.settings.graphics === 'high') {
       moon.castShadow = true;
       moon.shadow.mapSize.set(1024, 1024);
-      moon.shadow.camera.near = 2;
-      moon.shadow.camera.far = 75;
-      moon.shadow.camera.left = -28;
-      moon.shadow.camera.right = 28;
-      moon.shadow.camera.top = 28;
-      moon.shadow.camera.bottom = -28;
+      moon.shadow.camera.near = 4;
+      moon.shadow.camera.far = 68;
+      moon.shadow.camera.left = -24;
+      moon.shadow.camera.right = 24;
+      moon.shadow.camera.top = 24;
+      moon.shadow.camera.bottom = -24;
+      moon.shadow.bias = -0.0004;
+      moon.shadow.normalBias = 0.03;
     }
     this.scene.add(moon);
 
@@ -1866,12 +1869,12 @@ export class GameEngine {
     if (this.ambientLight) {
       this.ambientLight.intensity =
         this.blueprint.ambientIntensity *
-        (THREE.MathUtils.lerp(0.42, 0.24, this.fogBlend) + this.lightningFlash * 0.55);
+        (THREE.MathUtils.lerp(0.28, 0.16, this.fogBlend) + this.lightningFlash * 0.55);
     }
     if (this.hemiLight) {
       this.hemiLight.intensity =
         this.blueprint.hemiIntensity *
-        (THREE.MathUtils.lerp(0.36, 0.2, this.fogBlend) + this.lightningFlash * 0.65);
+        (THREE.MathUtils.lerp(0.26, 0.14, this.fogBlend) + this.lightningFlash * 0.65);
     }
 
     // Drive generative FM/granular drone from dark fog + low health + power state
@@ -1884,8 +1887,8 @@ export class GameEngine {
       this.audio.setDreadLevel(0);
     }
     if (this.headlamp) {
-      this.headlamp.intensity = 26 * THREE.MathUtils.lerp(1.12, 1.35, this.fogBlend);
-      this.headlamp.distance = THREE.MathUtils.lerp(20, 14, this.fogBlend);
+      this.headlamp.intensity = 19 * THREE.MathUtils.lerp(1.05, 1.32, this.fogBlend);
+      this.headlamp.distance = THREE.MathUtils.lerp(24, 16, this.fogBlend);
     }
 
     // Permanent drifting Round-5 ground fog banks (thickens during 10x fog rounds)

@@ -321,7 +321,9 @@ export class AssetLibrary {
         obj.castShadow = false;
         obj.receiveShadow = false;
         if (obj.material instanceof THREE.MeshStandardMaterial) {
-          obj.material.envMapIntensity = 0.95;
+          obj.material.roughness = Math.max(0.4, obj.material.roughness);
+          obj.material.metalness = Math.min(0.74, obj.material.metalness);
+          obj.material.envMapIntensity = 0.52;
         }
       }
     });

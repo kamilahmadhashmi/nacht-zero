@@ -156,7 +156,7 @@ export class RenderPipeline {
 
     this.envRT = pmrem.fromScene(envScene, 0.04);
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.55;
+    this.scene.environmentIntensity = 0.34;
     topGeo.dispose();
     topMat.dispose();
     moonGeo.dispose();
@@ -197,9 +197,9 @@ export class RenderPipeline {
         aoPass.configuration.aoSamples = 6;
         aoPass.configuration.denoiseSamples = 4;
         aoPass.configuration.denoiseRadius = 6;
-        aoPass.configuration.aoRadius = 1.5;
+        aoPass.configuration.aoRadius = 1.75;
         aoPass.configuration.distanceFalloff = 1.1;
-        aoPass.configuration.intensity = 1.75;
+        aoPass.configuration.intensity = 2.05;
         aoPass.configuration.color = new THREE.Color(0x040609);
         aoPass.configuration.halfRes = true;
         aoPass.configuration.depthAwareUpsampling = true;
@@ -216,9 +216,9 @@ export class RenderPipeline {
 
     const bloom = new BloomEffect({
       mipmapBlur: true,
-      luminanceThreshold: 1.12,
-      intensity: quality === 'high' ? 0.34 : 0.24,
-      radius: 0.58,
+      luminanceThreshold: 1.38,
+      intensity: quality === 'high' ? 0.28 : 0.2,
+      radius: 0.54,
     });
     this.bloom = bloom;
 

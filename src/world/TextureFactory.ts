@@ -38,6 +38,8 @@ export class TextureFactory {
   public readonly brickWall: THREE.MeshStandardMaterial;
   public readonly trenchGround: THREE.MeshStandardMaterial;
   public readonly steelPlate: THREE.MeshStandardMaterial;
+  public readonly rustyMetal: THREE.MeshStandardMaterial;
+  public readonly boxcarMetal: THREE.MeshStandardMaterial;
   public readonly blastDoorMat: THREE.MeshStandardMaterial;
   public readonly woodPlankMat: THREE.MeshStandardMaterial;
   public readonly sandbagMat: THREE.MeshStandardMaterial;
@@ -128,8 +130,20 @@ export class TextureFactory {
     this.ownedTextures.push(steelTex);
     this.steelPlate = new THREE.MeshStandardMaterial({
       map: steelTex,
-      roughness: 0.48,
-      metalness: 0.72,
+      roughness: 0.56,
+      metalness: 0.68,
+    });
+    this.rustyMetal = new THREE.MeshStandardMaterial({
+      map: steelTex,
+      color: 0x6b564a,
+      roughness: 0.78,
+      metalness: 0.58,
+    });
+    this.boxcarMetal = new THREE.MeshStandardMaterial({
+      map: steelTex,
+      color: 0x455449,
+      roughness: 0.74,
+      metalness: 0.52,
     });
 
     const doorCol = this.makeBlastDoorCanvas();
@@ -197,6 +211,8 @@ export class TextureFactory {
       this.brickWall,
       this.trenchGround,
       this.steelPlate,
+      this.rustyMetal,
+      this.boxcarMetal,
       this.blastDoorMat,
       this.woodPlankMat,
       this.sandbagMat,
@@ -283,15 +299,17 @@ export class TextureFactory {
         .catch(() => {});
     };
 
-    // Photoscanned CC0 Poly Haven bunker palette (authentic gritty concrete, brick, timber, mud!)
-    loadSet('concrete_wall', this.concreteWall, 1.5, 1.2, 1.55, 0x8d9399);
-    loadSet('concrete_dark', this.darkConcreteWall, 1.4, 1.4, 1.45, 0x767d85);
-    loadSet('concrete_dark', this.concreteFloor, 3.6, 3.6, 1.25, 0x6e7378);
-    loadSet('concrete_dark', this.ceilingMat, 3.2, 3.2, 0.9, 0x62676e);
-    loadSet('brick_wall', this.brickWall, 2.2, 1.2, 1.55, 0xc4a9a0);
-    loadSet('steel_plate', this.steelPlate, 1.5, 1.5, 1.35, 0x9aa2aa);
-    loadSet('wood_plank', this.woodPlankMat, 1.2, 1.0, 1.25, 0xc2aa92);
-    loadSet('trench_mud', this.trenchGround, 5.5, 5.5, 1.35, 0x9a9182);
+    // Photoscanned CC0 Poly Haven bunker palette (real-world meter UVs applied by MapBuilder!)
+    loadSet('concrete_wall', this.concreteWall, 1.0, 1.0, 1.45, 0x8b929a);
+    loadSet('concrete_dark', this.darkConcreteWall, 1.0, 1.0, 1.35, 0x747c84);
+    loadSet('floor_worn', this.concreteFloor, 1.0, 1.0, 1.35, 0x9aa0a6);
+    loadSet('concrete_dark', this.ceilingMat, 1.0, 1.0, 0.95, 0x5c626a);
+    loadSet('brick_wall', this.brickWall, 1.0, 1.0, 1.45, 0xb89c92);
+    loadSet('steel_plate', this.steelPlate, 1.0, 1.0, 1.2, 0x7f8892);
+    loadSet('rusty_metal', this.rustyMetal, 1.0, 1.0, 1.35, 0xa89282);
+    loadSet('boxcar_metal', this.boxcarMetal, 1.0, 1.0, 1.3, 0x9fb0a2);
+    loadSet('wood_plank', this.woodPlankMat, 1.0, 1.0, 1.2, 0xb39a82);
+    loadSet('trench_mud', this.trenchGround, 1.0, 1.0, 1.35, 0x8d887c);
   }
 
   public makeWallBuyTexture(weaponId: WeaponId): THREE.CanvasTexture {

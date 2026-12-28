@@ -202,7 +202,7 @@ export const ASHEN_DEPOT: MapBlueprint = {
     { id: 'dwb_ironhand', weaponId: 'ironhand', x: -5.5, y: 1.85, z: 10.58, rotY: Math.PI },
     { id: 'dwb_stahl', weaponId: 'stahl', x: -10.55, y: 1.85, z: 7.4, rotY: Math.PI / 2 },
     { id: 'dwb_viper', weaponId: 'viper', x: 10.55, y: 1.85, z: 7.4, rotY: -Math.PI / 2 },
-    { id: 'dwb_trencher', weaponId: 'trencher', x: 0, y: 1.85, z: -6.58, rotY: 0 },
+    { id: 'dwb_trencher', weaponId: 'trencher', x: 0.65, y: 1.85, z: -6.58, rotY: 0 },
     { id: 'dwb_buzzsaw', weaponId: 'buzzsaw', x: 5.5, y: 1.85, z: 10.58, rotY: Math.PI },
     // Ashen Switchyard (high-tier + Wonder Weapons!)
     { id: 'dwb_valkyrie', weaponId: 'valkyrie', x: 16.5, y: 1.85, z: -14.5, rotY: -Math.PI / 2 },
@@ -221,7 +221,7 @@ export const ASHEN_DEPOT: MapBlueprint = {
   ],
   mysteryBox: { x: 10.8, z: -19.5, rotY: 0 },
   packAPunch: { x: 0, z: -21.4, rotY: 0 },
-  powerSwitch: { x: 0, z: -7.52, rotY: Math.PI },
+  powerSwitch: { x: -1.45, z: -7.52, rotY: Math.PI },
   trap: {
     id: 'trap_rail',
     label: 'BOILER ARC GATE',
@@ -235,10 +235,11 @@ export const ASHEN_DEPOT: MapBlueprint = {
     maxZ: -6.65,
   },
   lights: [
-    { x: 0, y: 4.8, z: 3.5, color: 0xffa64d, powerColor: 0xffe8c8, intensity: 54, distance: 26, flicker: true },
-    { x: -6.5, y: 4.7, z: -3.2, color: 0xff4f42, powerColor: 0xfff0d4, intensity: 34, distance: 20, requiresPower: true },
-    { x: 6.5, y: 4.7, z: -3.2, color: 0xff4f42, powerColor: 0xfff0d4, intensity: 34, distance: 20, requiresPower: true },
-    { x: 0, y: 8.2, z: -15, color: 0xff9461, powerColor: 0xc2e2ff, intensity: 72, distance: 38 },
+    { x: 0, y: 4.55, z: 3.5, color: 0xffa04a, powerColor: 0xffe4be, intensity: 46, distance: 26, flicker: true },
+    { x: -6.5, y: 4.55, z: -3.2, color: 0xef4444, powerColor: 0xfff0d4, intensity: 30, distance: 18, flicker: true, requiresPower: true },
+    { x: 6.5, y: 4.55, z: -3.2, color: 0xef4444, powerColor: 0xfff0d4, intensity: 30, distance: 18, requiresPower: true },
+    { x: 0, y: 4.75, z: 8.6, color: 0x8bb6e8, powerColor: 0xc2e2ff, intensity: 18, distance: 18 },
+    { x: 0, y: 8.2, z: -15, color: 0x7ba8da, powerColor: 0xc2e2ff, intensity: 68, distance: 40 },
   ],
   signs: [
     { text: 'ASHEN DEPOT', subtext: 'LOADING BAY 04', x: 0, y: 4.1, z: 10.55, rotY: Math.PI, w: 3.8, h: 1.0, accent: '#ea580c' },
