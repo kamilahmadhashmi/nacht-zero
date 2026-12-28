@@ -4,7 +4,7 @@ import { GRENADE_COST, MEDKIT_COST, PACK_A_PUNCH_COST, PERKS } from '../game/con
 import type { AABB, DoorSpec, PerkStationSpec, WallBuySpec, WindowSpec } from '../game/types';
 import type { MapBlueprint } from './MapData';
 import type { TextureFactory } from './TextureFactory';
-import { applyWorldBoxUVs, applyWorldPlaneUVs, buildWorldDetail } from './WorldDetail';
+import { applyWorldBoxUVs, applyWorldPlaneUVs, buildWorldDetail, type LivingWorldParticles } from './WorldDetail';
 
 // Attach `three-mesh-bvh` spatial acceleration once for ultra-fast bullet/wall raycasting
 const geoProto = THREE.BufferGeometry.prototype as unknown as {
@@ -100,6 +100,15 @@ export interface BuiltMap {
   powerSwitch: BuiltPowerSwitch;
   trap: BuiltTrap;
   dustPoints: THREE.Points;
+  updateDetail: (
+    dt: number,
+    worldTime: number,
+    powerOn: boolean,
+    fogBlend: number,
+    powerDip: number,
+    particles: LivingWorldParticles | null,
+    enableFx: boolean
+  ) => void;
   dispose: () => void;
 }
 
@@ -870,6 +879,7 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
       cooldown: 0,
     },
     dustPoints,
+    updateDetail: detailHandles.update,
     dispose,
   };
 }

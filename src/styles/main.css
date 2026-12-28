@@ -836,9 +836,11 @@ kbd {
   align-items: center;
   gap: 0.75rem;
   padding: 0.55rem 1.05rem;
-  background: rgba(12, 14, 17, 0.92);
-  border: 1px solid var(--border-strong);
+  background: rgba(9, 11, 14, 0.94);
+  border: 1px solid rgba(236, 231, 220, 0.22);
   border-left: 3px solid var(--amber);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(4px);
   white-space: nowrap;
   max-width: 92vw;
 }

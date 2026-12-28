@@ -289,6 +289,9 @@ export class GameEngine {
   private shotsHit = 0;
   private isNewHighScore = false;
   private screenShake = 0;
+  private explodeRoll = 0;
+  private powerDip = 0;
+  private nextBrownoutAt = 28;
   private damageAlpha = 0;
   private healPulse = 0;
   private nukeFlash = 0;
@@ -1435,6 +1438,9 @@ export class GameEngine {
     this.healPulse = 0;
     this.nukeFlash = 0;
     this.screenShake = 0;
+    this.explodeRoll = 0;
+    this.powerDip = 0;
+    this.nextBrownoutAt = this.worldTime + 28;
     this.reloadTimer = 0;
     this.fireCooldown = 0;
     this.popups = [];
@@ -2081,7 +2087,9 @@ export class GameEngine {
     );
     this.camera.rotation.y = this.yaw + this.recoilYaw;
     this.camera.rotation.x = THREE.MathUtils.clamp(this.pitch + this.recoilPitch, -1.45, 1.45);
-    this.camera.rotation.z = Math.cos(this.bobTime * 0.5) * (sprinting && !this.settings.reducedMotion ? 0.012 : 0.002);
+    this.camera.rotation.z =
+      Math.cos(this.bobTime * 0.5) * (sprinting && !this.settings.reducedMotion ? 0.012 : 0.002) +
+      (!this.settings.reducedMotion ? this.explodeRoll : 0);
 
     // Smooth ADS FOV zoom
     const targetFov = this.mouseDownRight && this.reloadTimer <= 0 ? def.adsFov : sprinting ? this.settings.fov + 5 : this.settings.fov;
@@ -2180,31 +2188,62 @@ export class GameEngine {
     const bobX = !this.settings.reducedMotion ? Math.cos(this.bobTime * 0.5) * 0.012 : 0;
     const bobY = !this.settings.reducedMotion ? Math.abs(Math.sin(this.bobTime)) * 0.014 : 0;
 
+    const isAds = this.mouseDownRight && this.reloadTimer <= 0;
+    const isSprinting = this.keys.has('ShiftLeft') && this.keys.has('KeyW') && !this.mouseDownRight;
+    const isHeavy = def.category === 'lmg' || def.category === 'shotgun' || def.category === 'rifle';
+    const isPistol = def.category === 'pistol';
+
+    // Subtle alive breathing figure-8 idle sway (suppressed when ADS or reducedMotion!)
+    const breathScale = !isAds && !this.settings.reducedMotion ? (isSprinting ? 1.45 : 1.0) : 0;
+    const breathX = Math.sin(this.worldTime * 1.65) * 0.004 * breathScale;
+    const breathY = Math.sin(this.worldTime * 3.3) * 0.003 * breathScale;
+
+    // Choreographed 3-stage reload arc: cant inward -> dip -> mag tap-in bounce -> rack kick!
+    let reloadDrop = 0;
+    let reloadPitch = 0;
+    let reloadRoll = 0;
+    if (this.reloadTimer > 0) {
+      const p = Math.min(1, Math.max(0, 1 - this.reloadTimer / Math.max(0.05, this.reloadDuration)));
+      reloadDrop = Math.sin(p * Math.PI) * (isHeavy ? 0.17 : 0.13);
+      reloadRoll = Math.sin(p * Math.PI) * (isPistol ? 0.24 : 0.34);
+      const tapIn = p > 0.48 && p < 0.68 ? Math.sin(((p - 0.48) / 0.2) * Math.PI) : 0;
+      const rackKick = p > 0.72 && p < 0.9 ? Math.sin(((p - 0.72) / 0.18) * Math.PI) : 0;
+      reloadDrop -= tapIn * 0.032;
+      reloadPitch = -0.34 * Math.sin(p * Math.PI) + rackKick * 0.16;
+    }
+
+    // Weapon-weight sprint carry
+    const sprintDrop = isSprinting && this.reloadTimer <= 0 ? (isHeavy ? 0.068 : isPistol ? 0.025 : 0.048) : 0;
+    const sprintYaw = isSprinting ? (isHeavy ? 0.56 : isPistol ? 0.28 : 0.44) : 0;
+    const sprintRoll = isSprinting ? (isHeavy ? -0.24 : isPistol ? -0.1 : -0.18) : 0;
+
     // Spring-damper weapon sway recovery
     this.swayX = THREE.MathUtils.lerp(this.swayX, 0, dt * 9);
     this.swayY = THREE.MathUtils.lerp(this.swayY, 0, dt * 9);
-    vm.position.x = THREE.MathUtils.lerp(vm.position.x, targetPos.x + bobX + this.swayX, dt * 14);
+    vm.position.x = THREE.MathUtils.lerp(vm.position.x, targetPos.x + bobX + breathX + this.swayX, dt * 14);
     vm.position.y = THREE.MathUtils.lerp(
       vm.position.y,
-      targetPos.y - bobY + this.swayY - (this.reloadTimer > 0 ? Math.sin((1 - this.reloadTimer / this.reloadDuration) * Math.PI) * 0.14 : 0),
+      targetPos.y - bobY + breathY + this.swayY - reloadDrop - sprintDrop,
       dt * 14
     );
     vm.position.z = THREE.MathUtils.lerp(vm.position.z, targetPos.z + this.recoilKickZ, dt * 18);
 
-    const isAds = this.mouseDownRight && this.reloadTimer <= 0;
     const targetRot = isAds ? this.viewModel.adsRot : this.viewModel.hipRot;
-    const isSprinting = this.keys.has('ShiftLeft') && this.keys.has('KeyW') && !this.mouseDownRight;
     vm.rotation.x = THREE.MathUtils.lerp(
       vm.rotation.x,
-      targetRot.x + this.recoilKickZ * 2.2 - (this.reloadTimer > 0 ? 0.35 : 0) + (this.knifeSwingTimer > 0 ? -0.6 : 0),
+      targetRot.x + this.recoilKickZ * (isHeavy ? 2.8 : 2.1) + reloadPitch + (this.knifeSwingTimer > 0 ? -0.6 : 0),
       dt * 16
     );
     vm.rotation.y = THREE.MathUtils.lerp(
       vm.rotation.y,
-      isSprinting ? 0.44 : this.knifeSwingTimer > 0 ? 0.7 : targetRot.y,
+      isSprinting ? sprintYaw : this.knifeSwingTimer > 0 ? 0.7 : targetRot.y,
       dt * 12
     );
-    vm.rotation.z = THREE.MathUtils.lerp(vm.rotation.z, isSprinting ? -0.18 : targetRot.z, dt * 12);
+    vm.rotation.z = THREE.MathUtils.lerp(
+      vm.rotation.z,
+      (isSprinting ? sprintRoll : targetRot.z) + reloadRoll + this.swayX * 0.45,
+      dt * 12
+    );
   }
 
   private getEffectiveMagSize(inst: WeaponInstance): number {
@@ -2630,6 +2669,8 @@ export class GameEngine {
         }
         this.audio.playExplosion(pos.distanceTo(this.camera.position), { x: pos.x, y: pos.y, z: pos.z });
         this.screenShake = Math.max(this.screenShake, 0.22);
+        this.explodeRoll = (Math.random() > 0.5 ? 1 : -1) * 0.048;
+        this.powerDip = Math.max(this.powerDip, 0.85);
         this.applySplashDamage(pos, 5.5, 420 + this.round * 45, false);
         this.physics.removeBody(g.body);
         this.scene.remove(g.mesh);
@@ -3090,12 +3131,20 @@ export class GameEngine {
         continue;
       }
 
-      // Hit white/crimson flash feedback
+      // Hit flash + Blind Stalker predator silhouette & readable lunge windup telegraph!
       if (z.hitFlash > 0) {
         z.hitFlash -= dt;
         for (const m of z.rig.bodyMaterials) {
           m.emissive.setHex(z.hitFlash > 0 ? 0x6b1414 : z.archetype === 'crawler' ? 0x284b0f : 0x000000);
           m.emissiveIntensity = z.hitFlash > 0 ? 0.9 : z.archetype === 'crawler' ? 0.55 : 0;
+        }
+      } else if (z.archetype === 'hound') {
+        const lungeTelegraph = z.state === 'chasing' && z.attackTimer <= 0.26 && Math.hypot(this.px - z.x, this.pz - z.z) < 2.2;
+        const emHex = lungeTelegraph ? 0x7a2410 : this.fogBlend > 0.15 ? 0x3b1e0c : 0x000000;
+        const emInt = lungeTelegraph ? 0.56 : this.fogBlend > 0.15 ? 0.22 + this.fogBlend * 0.16 : 0;
+        for (const m of z.rig.bodyMaterials) {
+          m.emissive.setHex(emHex);
+          m.emissiveIntensity = emInt;
         }
       }
 
@@ -3473,6 +3522,25 @@ export class GameEngine {
         }
       }
     }
+
+    // Decay explosion camera roll & drive subtle periodic horror power brownouts (Round 2+)
+    this.explodeRoll = THREE.MathUtils.lerp(this.explodeRoll, 0, Math.min(1, dt * 7.5));
+    this.powerDip = Math.max(0, this.powerDip - dt * 0.85);
+    if (this.phase === 'playing' && this.round >= 2 && this.worldTime >= this.nextBrownoutAt) {
+      this.nextBrownoutAt = this.worldTime + 28 + Math.random() * 18;
+      this.powerDip = Math.max(this.powerDip, 0.72);
+    }
+
+    // Living industrial world animations (swaying cables, fluorescent flicker, beacons, drips, steam, sparks)
+    this.builtMap.updateDetail(
+      dt,
+      this.worldTime,
+      this.powerOn,
+      this.fogBlend,
+      this.powerDip,
+      this.particles,
+      this.settings.graphics !== 'low' && !this.settings.reducedMotion
+    );
 
     // Power Switch lever animation
     const targetLever = this.powerOn ? -0.65 : 0.65;

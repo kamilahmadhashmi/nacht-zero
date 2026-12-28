@@ -308,6 +308,8 @@ Every added environment prop and photoscanned material in the **PROJECT NIGHTMAR
 | `prop_ammo_box.glb` (`ammo_box`) | [polyhaven.com/a/ammo_box](https://polyhaven.com/a/ammo_box) | DanKit | CC0 1.0 | Military ammo tins on crates & shelves near wall-buys; simplified `0.4`, 512px WebP + meshopt (`63.0 KB`) |
 | `prop_med_box.glb` (`medical_box`) | [polyhaven.com/a/medical_box](https://polyhaven.com/a/medical_box) | Ulan Cabanilla | CC0 1.0 | Vintage medical crate beneath `[H]` Health Kit wall-buy; simplified `0.4`, 512px WebP + meshopt (`101.7 KB`) |
 | `prop_barrier.glb` (`concrete_road_barrier`) | [polyhaven.com/a/concrete_road_barrier](https://polyhaven.com/a/concrete_road_barrier) | Amal Kumar | CC0 1.0 | Weathered jersey barriers along Switchyard flanks; simplified `0.08`, 512px WebP + meshopt (`128.9 KB`) |
+| `prop_extinguisher.glb` (`korean_fire_extinguisher_01`) | [polyhaven.com/a/korean_fire_extinguisher_01](https://polyhaven.com/a/korean_fire_extinguisher_01) | UM JOORIN | CC0 1.0 | Seated on floor in front of riveted H-beam column plinths; simplified `0.25`, 512px WebP + meshopt (`195.2 KB`, `2,576 tris`) |
+| `prop_jerrycan.glb` (`metal_jerrycan_green`) | [polyhaven.com/a/metal_jerrycan_green](https://polyhaven.com/a/metal_jerrycan_green) | Ulan Cabanilla | CC0 1.0 | Military fuel cans beside barrels & derailed freight boxcar; simplified `0.28`, 512px WebP + meshopt (`145.1 KB`, `2,697 tris`) |
 
 ### CC0 1.0 Photoscanned PBR Textures (`public/textures/`)
 
