@@ -5,6 +5,7 @@ import type { AABB, DoorSpec, PerkStationSpec, WallBuySpec, WindowSpec } from '.
 import type { MapBlueprint } from './MapData';
 import type { TextureFactory } from './TextureFactory';
 import { applyWorldBoxUVs, applyWorldPlaneUVs, batchStaticMeshes, buildWorldDetail, type LivingWorldParticles } from './WorldDetail';
+import { buildWorldExpansion, type ExpansionDiagnostics } from './WorldExpansion';
 
 // Attach `three-mesh-bvh` spatial acceleration once for ultra-fast bullet/wall raycasting
 const geoProto = THREE.BufferGeometry.prototype as unknown as {
@@ -110,8 +111,11 @@ export interface BuiltMap {
     enableFx: boolean,
     blackout?: number,
     silhouetteSlot?: number,
-    silhouetteAlpha?: number
+    silhouetteAlpha?: number,
+    playerX?: number,
+    playerZ?: number
   ) => void;
+  getExpansionDiagnostics: () => ExpansionDiagnostics;
   dispose: () => void;
 }
 
@@ -922,9 +926,20 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     trackTex
   );
 
+  // Seamless modular CC0 underground Sewer & Bio-Containment expansion (lazy-loaded + GPU instanced!)
+  const expansionHandle = buildWorldExpansion(
+    root,
+    tex,
+    staticColliders,
+    bulletMeshes,
+    trackGeo,
+    trackMat,
+    trackTex
+  );
+
   // Merge static opaque non-interactive meshes sharing the same material & shadow flag
-  // (keeps doors, window boards, mystery box, pack-a-punch, power switch, trap & bulletMeshes intact!)
-  const skipBatch = new Set<THREE.Object3D>([mbGroup, papGroup, psGroup, frameGroup, arcGroup, ...bulletMeshes]);
+  // (keeps doors, window boards, mystery box, pack-a-punch, power switch, trap, expansion & bulletMeshes intact!)
+  const skipBatch = new Set<THREE.Object3D>([mbGroup, papGroup, psGroup, frameGroup, arcGroup, expansionHandle.group, ...bulletMeshes]);
   for (const d of doors) skipBatch.add(d.mesh);
   for (const w of windows) for (const b of w.boards) skipBatch.add(b);
   batchStaticMeshes(root, skipBatch);
@@ -969,6 +984,7 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     tex.smokeSpriteTex,
   ]);
   const dispose = (): void => {
+    expansionHandle.dispose();
     detailHandles.dispose();
     const seenGeo = new Set<THREE.BufferGeometry>();
     const seenMat = new Set<THREE.Material>();
@@ -1046,7 +1062,11 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
       cooldown: 0,
     },
     dustPoints,
-    updateDetail: detailHandles.update,
+    updateDetail: (dt, worldTime, powerOn, fogBlend, powerDip, particles, enableFx, blackout = 0, silhouetteSlot, silhouetteAlpha, playerX, playerZ) => {
+      detailHandles.update(dt, worldTime, powerOn, fogBlend, powerDip, particles, enableFx, blackout, silhouetteSlot, silhouetteAlpha);
+      expansionHandle.update(worldTime, powerOn, blackout, playerX, playerZ);
+    },
+    getExpansionDiagnostics: expansionHandle.getDiagnostics,
     dispose,
   };
 }

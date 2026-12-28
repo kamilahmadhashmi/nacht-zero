@@ -549,12 +549,14 @@ export function buildWorldDetail(
     })
   );
   const skylineSpecs = [
-    { x: -24, z: -38, w: 12, h: 16, d: 6 },
-    { x: -10, z: -42, w: 16, h: 11, d: 8 },
-    { x: 11, z: -40, w: 14, h: 19, d: 7 },
-    { x: 26, z: -36, w: 11, h: 13, d: 6 },
-    { x: -28, z: -12, w: 6, h: 14, d: 18 },
-    { x: 29, z: -14, w: 6, h: 12, d: 20 },
+    // Pushed cleanly outside the expanded underground perimeter (bounds x:-32..36, z:-38..20)
+    // so zero silhouette boxes ever intersect the Sewers, Cistern, North Sump, or Bio-Containment Sector!
+    { x: -34, z: -48, w: 14, h: 16, d: 6 },
+    { x: -10, z: -50, w: 18, h: 12, d: 8 },
+    { x: 14, z: -48, w: 14, h: 19, d: 7 },
+    { x: 34, z: -46, w: 12, h: 14, d: 6 },
+    { x: -42, z: -14, w: 6, h: 14, d: 22 },
+    { x: 44, z: -16, w: 6, h: 12, d: 24 },
   ];
   for (const s of skylineSpecs) {
     const b = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(s.w, s.h, s.d)), silhouetteMat);
@@ -563,7 +565,7 @@ export function buildWorldDetail(
   }
   // Broken industrial smokestacks + haunting red obstruction beacons visible in night fog
   const avBeaconGeo = trackGeo(new THREE.SphereGeometry(0.42, 8, 8));
-  for (const st of [{ x: -16, z: -39, h: 24 }, { x: 18, z: -38, h: 27 }]) {
+  for (const st of [{ x: -16, z: -48, h: 24 }, { x: 18, z: -47, h: 27 }]) {
     const stack = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.1, 1.8, st.h, 8)), silhouetteMat);
     stack.position.set(st.x, st.h / 2 - 0.2, st.z);
     root.add(stack);
@@ -1275,9 +1277,9 @@ function loadAndPlaceProps(
     { url: './models/props/prop_barrel.glb', targetHeight: 0.92, x: -10.12, y: 0, z: -6.08, rotY: 0.4, castShadow: true },
     { url: './models/props/prop_barrel.glb', targetHeight: 0.88, x: -9.28, y: 0, z: -6.12, rotY: 2.1, castShadow: true },
     { url: './models/props/prop_barrel.glb', targetHeight: 0.92, x: 9.75, y: 0, z: -5.4, rotY: 1.2, castShadow: true },
-    { url: './models/props/prop_barrel.glb', targetHeight: 0.92, x: -14.7, y: 0, z: -18.5, rotY: 0.7 },
-    { url: './models/props/prop_barrel.glb', targetHeight: 0.9, x: -13.9, y: 0, z: -19.4, rotY: 3.0 },
-    { url: './models/props/prop_barrel.glb', targetHeight: 0.92, x: 14.9, y: 0, z: -19.5, rotY: 1.8 },
+    { url: './models/props/prop_barrel.glb', targetHeight: 0.92, x: -15.4, y: 0, z: -21.8, rotY: 0.7 },
+    { url: './models/props/prop_barrel.glb', targetHeight: 0.9, x: -14.6, y: 0, z: -22.0, rotY: 3.0 },
+    { url: './models/props/prop_barrel.glb', targetHeight: 0.92, x: 14.9, y: 0, z: -21.8, rotY: 1.8 },
 
     // Weathered wooden shipping crate (Switchyard exterior; indoor spots cleared for Ward bed & Dispatch desk!)
     { url: './models/props/prop_crate.glb', targetHeight: 0.92, x: -12.0, y: 0, z: -20.0, rotY: 0.18 },
@@ -1285,7 +1287,7 @@ function loadAndPlaceProps(
     // Industrial steel shelving pushed flush against non-blocking side walls
     { url: './models/props/prop_shelves.glb', targetHeight: 2.15, x: -10.22, y: 0, z: -0.8, rotY: Math.PI / 2 },
     { url: './models/props/prop_shelves.glb', targetHeight: 2.15, x: 10.22, y: 0, z: 4.8, rotY: -Math.PI / 2 },
-    { url: './models/props/prop_shelves.glb', targetHeight: 2.15, x: 16.15, y: 0, z: -18.0, rotY: -Math.PI / 2 },
+    { url: './models/props/prop_shelves.glb', targetHeight: 2.15, x: 16.15, y: 0, z: -12.8, rotY: -Math.PI / 2 },
 
     // Rusted industrial electrical breaker boxes mounted cleanly away from interactive switch
     // Also adjust barrel/crate/powerbox vertical spacing on pillar faces
@@ -1337,7 +1339,7 @@ function loadAndPlaceProps(
     { url: './models/props/prop_mil_crate.glb', targetHeight: 0.52, x: 8.1, y: 0, z: -5.85, rotY: -0.25, castShadow: true },
     { url: './models/props/prop_mil_crate.glb', targetHeight: 0.52, x: -2.65, y: 0.08, z: -15.2, rotY: 0.14 },
     { url: './models/props/prop_med_box.glb', targetHeight: 0.24, x: 2.55, y: 0.08, z: -15.4, rotY: -0.35 },
-    { url: './models/props/prop_mil_crate.glb', targetHeight: 0.56, x: 12.6, y: 0, z: -20.8, rotY: 0.4 },
+    { url: './models/props/prop_mil_crate.glb', targetHeight: 0.56, x: 12.6, y: 0, z: -21.9, rotY: 0.4 },
     // Worn rubber tyres tucked against freight boxcar & Switchyard flanks
     { url: './models/props/prop_tyre.glb', targetHeight: 0.72, x: -4.25, y: 0, z: -13.1, rotY: 0.4 },
     { url: './models/props/prop_tyre.glb', targetHeight: 0.68, x: 15.6, y: 0, z: -13.5, rotY: 1.2 },
@@ -1349,11 +1351,11 @@ function loadAndPlaceProps(
     // Military green fuel jerrycans beside barrels & freight boxcar
     { url: './models/props/prop_jerrycan.glb', targetHeight: 0.44, x: -8.55, y: 0, z: -5.3, rotY: 0.8 },
     { url: './models/props/prop_jerrycan.glb', targetHeight: 0.44, x: -3.45, y: 0, z: -13.6, rotY: -0.5 },
-    { url: './models/props/prop_jerrycan.glb', targetHeight: 0.44, x: 14.3, y: 0, z: -19.2, rotY: 1.9 },
+    { url: './models/props/prop_jerrycan.glb', targetHeight: 0.44, x: 14.3, y: 0, z: -21.7, rotY: 1.9 },
 
     // Weathered concrete jersey barriers framing Switchyard flanks (non-blocking perimeter edge)
     { url: './models/props/prop_barrier.glb', targetHeight: 0.86, x: -15.3, y: 0, z: -14.2, rotY: Math.PI / 2 },
-    { url: './models/props/prop_barrier.glb', targetHeight: 0.86, x: 15.3, y: 0, z: -16.8, rotY: -Math.PI / 2 },
+    { url: './models/props/prop_barrier.glb', targetHeight: 0.86, x: 15.3, y: 0, z: -15.6, rotY: -Math.PI / 2 },
     { url: './models/props/prop_barrier.glb', targetHeight: 0.86, x: -11.4, y: 0, z: -22.0, rotY: 0.1 },
     { url: './models/props/prop_barrier.glb', targetHeight: 0.86, x: 12.2, y: 0, z: -21.9, rotY: -0.08 },
 

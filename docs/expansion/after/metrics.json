@@ -1,0 +1,176 @@
+{
+  "mode": "after",
+  "shots": [
+    {
+      "name": "01_west_portal_entry",
+      "x": -11.5,
+      "z": -19.0,
+      "zone": "yard",
+      "fps": {
+        "frames": 4,
+        "avgFrameMs": 914.2,
+        "p95FrameMs": 1327.9,
+        "fps": 1.1
+      },
+      "stats": {
+        "calls": 184,
+        "tris": 283156,
+        "geometries": 332,
+        "textures": 244,
+        "programs": 43
+      }
+    },
+    {
+      "name": "02_sewer_main_corridor",
+      "x": -20.5,
+      "z": -19.0,
+      "zone": "sewers",
+      "fps": {
+        "frames": 4,
+        "avgFrameMs": 909,
+        "p95FrameMs": 1084.6,
+        "fps": 1.1
+      },
+      "stats": {
+        "calls": 85,
+        "tris": 115687,
+        "geometries": 332,
+        "textures": 302,
+        "programs": 54
+      }
+    },
+    {
+      "name": "03_sewer_junction_bridge",
+      "x": -27.0,
+      "z": -18.5,
+      "zone": "sewers",
+      "fps": {
+        "frames": 4,
+        "avgFrameMs": 1051.5,
+        "p95FrameMs": 2342.8,
+        "fps": 1
+      },
+      "stats": {
+        "calls": 101,
+        "tris": 135627,
+        "geometries": 347,
+        "textures": 317,
+        "programs": 61
+      }
+    },
+    {
+      "name": "06_containment_hallway",
+      "x": 20.5,
+      "z": -19.0,
+      "zone": "airlock",
+      "fps": {
+        "frames": 4,
+        "avgFrameMs": 728.2,
+        "p95FrameMs": 771.7,
+        "fps": 1.4
+      },
+      "stats": {
+        "calls": 165,
+        "tris": 196650,
+        "geometries": 347,
+        "textures": 317,
+        "programs": 61
+      }
+    },
+    {
+      "name": "07_containment_chamber",
+      "x": 27.0,
+      "z": -22.2,
+      "zone": "containment",
+      "fps": {
+        "frames": 4,
+        "avgFrameMs": 597.9,
+        "p95FrameMs": 660.5,
+        "fps": 1.7
+      },
+      "stats": {
+        "calls": 156,
+        "tris": 194832,
+        "geometries": 347,
+        "textures": 317,
+        "programs": 61
+      }
+    }
+  ],
+  "consoleErrors": [],
+  "walkTests": [
+    {
+      "label": "Switchyard -> West Sewer Portal",
+      "start": [
+        -15.2,
+        -19.0
+      ],
+      "end": {
+        "x": -17.18,
+        "y": 0,
+        "z": -19
+      },
+      "zone": "sewers"
+    },
+    {
+      "label": "Switchyard -> East Containment Portal",
+      "start": [
+        15.2,
+        -19.0
+      ],
+      "end": {
+        "x": 17.48,
+        "y": 0,
+        "z": -19
+      },
+      "zone": "airlock"
+    },
+    {
+      "label": "West Sewer -> North Cross-Tunnel",
+      "start": [
+        -27.0,
+        -23.0
+      ],
+      "end": {
+        "x": -27,
+        "y": 0,
+        "z": -24.85
+      },
+      "zone": "sewers"
+    },
+    {
+      "label": "North Cross-Tunnel -> East Sector",
+      "start": [
+        19.5,
+        -31.0
+      ],
+      "end": {
+        "x": 22.2,
+        "y": 0,
+        "z": -31
+      },
+      "zone": "containment"
+    },
+    {
+      "label": "Sewer Wall Collision Test",
+      "start": [
+        -21.0,
+        -19.0
+      ],
+      "end": {
+        "x": -21,
+        "y": 0,
+        "z": -20.35
+      },
+      "zone": "sewers"
+    }
+  ],
+  "expansionStats": {
+    "loaded": true,
+    "failed": [],
+    "instanceBatches": 81,
+    "totalInstances": 846,
+    "sewerCount": 88,
+    "scifiCount": 186
+  }
+}

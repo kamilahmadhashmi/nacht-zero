@@ -1,0 +1,64 @@
+{
+  "mode": "before",
+  "shots": [
+    {
+      "name": "01_west_yard_wall",
+      "x": -11.5,
+      "z": -19.0,
+      "zone": "yard",
+      "fps": {
+        "frames": 16,
+        "avgFrameMs": 434.9,
+        "p95FrameMs": 966.3,
+        "fps": 2.3
+      },
+      "stats": {
+        "calls": 76,
+        "tris": 26131,
+        "geometries": 210,
+        "textures": 286,
+        "programs": 48
+      }
+    },
+    {
+      "name": "02_east_tunnel_wall",
+      "x": 14.5,
+      "z": -13.0,
+      "zone": "tunnel",
+      "fps": {
+        "frames": 16,
+        "avgFrameMs": 256.4,
+        "p95FrameMs": 827.4,
+        "fps": 3.9
+      },
+      "stats": {
+        "calls": 185,
+        "tris": 94300,
+        "geometries": 264,
+        "textures": 349,
+        "programs": 58
+      }
+    },
+    {
+      "name": "03_switchyard_overview",
+      "x": -6.0,
+      "z": -9.5,
+      "zone": "yard",
+      "fps": {
+        "frames": 16,
+        "avgFrameMs": 364.6,
+        "p95FrameMs": 1564.2,
+        "fps": 2.7
+      },
+      "stats": {
+        "calls": 165,
+        "tris": 107166,
+        "geometries": 282,
+        "textures": 372,
+        "programs": 63
+      }
+    }
+  ],
+  "consoleErrors": [],
+  "walkTests": []
+}

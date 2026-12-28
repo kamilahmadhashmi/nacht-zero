@@ -8,6 +8,8 @@ import type {
   ZoneDef,
 } from '../game/types';
 
+import { EXPANSION_LIGHTS, EXPANSION_SIGNS, EXPANSION_ZONES, resolveExpansionSurface } from './WorldExpansion';
+
 export interface WallSegment {
   x: number;
   y: number;
@@ -115,7 +117,7 @@ export const ASHEN_DEPOT: MapBlueprint = {
   hemiSky: 0x76899e,
   hemiGround: 0x26292c,
   hemiIntensity: 1.2,
-  bounds: { minX: -24, maxX: 26, minZ: -26, maxZ: 20 },
+  bounds: { minX: -32, maxX: 36, minZ: -38, maxZ: 20 },
   spawn: { x: 0, z: 6.2, yaw: 0 },
   floors: [
     { x: 0, z: 2, w: 22, d: 18, mat: 'concrete', hasCeiling: true, ceilingY: 5.4 },
@@ -163,8 +165,14 @@ export const ASHEN_DEPOT: MapBlueprint = {
     { x: 4.8, y: 2.7, z: 2.2, w: 1.5, h: 5.4, d: 1.5, mat: 'steel', castShadow: true },
 
     // Switchyard outer perimeter (x:-17..17, z:-23..-7)
-    { x: -17, y: 2.0, z: -15, w: 0.8, h: 4.0, d: 16.8, mat: 'brick', castShadow: true },
-    { x: 17, y: 2.0, z: -15, w: 0.8, h: 4.0, d: 16.8, mat: 'brick', castShadow: true },
+    // West wall split cleanly around 4.0m Sewer Portal W (z: -21..-17, clear height 3.1m)
+    { x: -17, y: 2.0, z: -11.8, w: 0.8, h: 4.0, d: 10.4, mat: 'brick', castShadow: true },
+    { x: -17, y: 2.0, z: -22.2, w: 0.8, h: 4.0, d: 2.4, mat: 'brick', castShadow: true },
+    { x: -17, y: 3.55, z: -19.0, w: 0.85, h: 0.9, d: 4.2, mat: 'brick', castShadow: true },
+    // East wall split cleanly around 4.0m Bio-Containment Portal E (z: -21..-17, clear height 3.1m)
+    { x: 17, y: 2.0, z: -11.8, w: 0.8, h: 4.0, d: 10.4, mat: 'brick', castShadow: true },
+    { x: 17, y: 2.0, z: -22.2, w: 0.8, h: 4.0, d: 2.4, mat: 'brick', castShadow: true },
+    { x: 17, y: 3.55, z: -19.0, w: 0.85, h: 0.9, d: 4.2, mat: 'brick', castShadow: true },
     { x: -14, y: 2.0, z: -7, w: 6.4, h: 4.0, d: 0.7, mat: 'brick' },
     { x: 14, y: 2.0, z: -7, w: 6.4, h: 4.0, d: 0.7, mat: 'brick' },
 
@@ -273,13 +281,16 @@ export const ASHEN_DEPOT: MapBlueprint = {
     { x: 0, y: 4.75, z: 8.8, color: 0x7aa4cf, powerColor: 0xb6d6f5, intensity: 16, distance: 16 },
     // 05. Ashen Switchyard cold sodium-slate yard mast glow
     { x: 0, y: 8.2, z: -15, color: 0x7098c8, powerColor: 0xb8d8fa, intensity: 64, distance: 42 },
+    ...EXPANSION_LIGHTS,
   ],
   signs: [
     { text: 'ASHEN DEPOT', subtext: 'LOADING BAY 04', x: 0, y: 4.1, z: 10.55, rotY: Math.PI, w: 3.8, h: 1.0, accent: '#a86432' },
     { text: 'RAIL YARD', subtext: '375 PTS', x: -5, y: 3.9, z: -6.55, rotY: 0, w: 2.8, h: 0.85, accent: '#b47a2c' },
     { text: 'FREIGHT', subtext: '500 PTS', x: 5, y: 3.9, z: -6.55, rotY: 0, w: 2.8, h: 0.85, accent: '#b47a2c' },
+    ...EXPANSION_SIGNS,
   ],
   zones: [
+    ...EXPANSION_ZONES,
     { id: 'ward', name: 'QUARANTINE WARD', minX: -11.5, maxX: -4.2, minZ: -7.2, maxZ: -1.1 },
     { id: 'admin', name: 'DISPATCH OFFICE', minX: 4.2, maxX: 11.5, minZ: -7.2, maxZ: -1.1 },
     { id: 'power', name: 'GENERATOR HALL', minX: -4.2, maxX: 4.2, minZ: -7.2, maxZ: -1.8 },
@@ -317,6 +328,8 @@ export function resolveSurfaceAt(
       return { surface: 'metal', isIndoor: true };
     }
   }
+  const expSurface = resolveExpansionSurface(x, z);
+  if (expSurface) return expSurface;
   for (const f of blueprint.floors) {
     if (Math.abs(x - f.x) <= f.w * 0.5 && Math.abs(z - f.z) <= f.d * 0.5) {
       return {

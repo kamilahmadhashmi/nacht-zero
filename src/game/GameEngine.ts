@@ -1404,6 +1404,8 @@ export class GameEngine {
         startExtinction: () => this.startExtinction(),
         triggerPowerSeq: () => this.beginPowerSequence(),
         getZone: () => this.getCurrentZoneId(),
+        getPos: () => ({ x: Math.round(this.px * 100) / 100, y: Math.round(this.py * 100) / 100, z: Math.round(this.pz * 100) / 100 }),
+        expansionStats: () => this.builtMap?.getExpansionDiagnostics() ?? null,
         diagnostics: () => assetLibrary.getDiagnostics(),
         stats: () => ({
           calls: this.pipeline.lastRenderCalls || this.renderer.info.render.calls,
@@ -4008,7 +4010,9 @@ export class GameEngine {
       this.effectiveTier !== 'low' && !this.settings.reducedMotion,
       this.horrorDirector.state.blackout,
       this.horrorDirector.state.chainImpulse,
-      this.horrorDirector.state.curtainGust
+      this.horrorDirector.state.curtainGust,
+      this.px,
+      this.pz
     );
 
     // REAL rigged GLB horror apparition behind wired-glass/windows or inside open Containment Boxcar doorway!
