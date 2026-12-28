@@ -16,6 +16,7 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import * as THREE from 'three';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import type { GraphicsQuality, VisualStyle } from '../game/types';
 import { Ps2Effect } from './Ps2Effect';
 import { FULLSCREEN_NDC_VERTEX_SHADER } from './HdrVertex';
@@ -204,7 +205,29 @@ export class RenderPipeline {
     moonMat.dispose();
     floorGeo.dispose();
     floorMat.dispose();
-    pmrem.dispose();
+
+    // Upgrade asynchronously to the real CC0 Poly Haven photoscanned abandoned industrial hall HDRI
+    const rgbe = new RGBELoader();
+    rgbe.load(
+      './textures/env_abandoned_hall.hdr',
+      (hdrTex) => {
+        try {
+          hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+          const realRt = pmrem.fromEquirectangular(hdrTex);
+          this.envRT?.dispose();
+          this.envRT = realRt;
+          this.scene.environment = realRt.texture;
+          this.scene.environmentIntensity = 0.62;
+          hdrTex.dispose();
+        } finally {
+          pmrem.dispose();
+        }
+      },
+      undefined,
+      () => {
+        pmrem.dispose();
+      }
+    );
   }
 
   public configure(quality: GraphicsQuality, visualStyle: VisualStyle = this.visualStyle): void {

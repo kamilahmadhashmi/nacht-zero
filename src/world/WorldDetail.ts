@@ -1366,9 +1366,9 @@ function loadAndPlaceProps(
     // Heavy industrial high-voltage transformers seated cleanly on solid wall (zero doorway overlap!)
     { url: './models/kit/kit_transformer.glb', targetHeight: 2.15, x: 1.55, y: 0, z: -5.92, rotY: 0, castShadow: true },
     { url: './models/kit/kit_transformer.glb', targetHeight: 2.28, x: 12.1, y: 0, z: -10.8, rotY: Math.PI / 2 },
-    // Cast-steel railway wheel bogies seated under the hollow Containment Boxcar
-    { url: './models/kit/kit_rail_bogie.glb', targetHeight: 0.78, x: -2.35, y: 0, z: -15.2, rotY: 0 },
-    { url: './models/kit/kit_rail_bogie.glb', targetHeight: 0.78, x: 2.35, y: 0, z: -15.2, rotY: 0 },
+    // Cast-steel railway wheel bogies seated on exterior twin tracks flanking the hollow Containment Boxcar
+    { url: './models/kit/kit_rail_bogie.glb', targetHeight: 0.78, x: -5.45, y: 0, z: -15.2, rotY: 0 },
+    { url: './models/kit/kit_rail_bogie.glb', targetHeight: 0.78, x: 5.45, y: 0, z: -15.2, rotY: 0 },
     // Industrial exhaust ventilation fan housings mounted on Ward & Generator Hall north walls
     { url: './models/kit/kit_vent_fan.glb', targetHeight: 1.48, x: -7.5, y: 3.35, z: -6.54, rotY: 0 },
     { url: './models/kit/kit_vent_fan.glb', targetHeight: 1.56, x: 0.0, y: 3.92, z: -6.54, rotY: 0 },

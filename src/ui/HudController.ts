@@ -4,6 +4,7 @@ import type { DifficultyId, GameHudState, GameSettings, GraphicsQuality, MapId, 
 
 export interface HudCallbacks {
   onDeploy: () => void;
+  onExtinction?: () => void;
   onResume: () => void;
   onRestart: () => void;
   onReturnToMenu: () => void;
@@ -130,6 +131,7 @@ export class HudController {
 
   private bindControls(): void {
     document.getElementById('btn-deploy')!.addEventListener('click', () => this.cb.onDeploy());
+    document.getElementById('btn-extinction')?.addEventListener('click', () => this.cb.onExtinction?.());
     document.getElementById('btn-resume')!.addEventListener('click', () => this.cb.onResume());
     document.getElementById('btn-restart-pause')!.addEventListener('click', () => this.cb.onRestart());
     document.getElementById('btn-menu-pause')!.addEventListener('click', () => this.cb.onReturnToMenu());

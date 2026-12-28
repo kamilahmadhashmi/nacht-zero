@@ -126,6 +126,7 @@ export class AssetLibrary {
 
     const entries: { key: string; url: string; kind: 'zombie' | 'weapon' | 'operator'; targetSize: number }[] = [
       { key: 'operator', url: './models/player_operator.glb', kind: 'operator', targetSize: 1.86 },
+      { key: 'antler_wraith', url: './models/monster_antler_wraith.glb', kind: 'zombie', targetSize: 2.55 },
       { key: 'soldier', url: './models/zombie_soldier.glb', kind: 'zombie', targetSize: 1.88 },
       { key: 'walker', url: './models/zombie_walker.glb', kind: 'zombie', targetSize: 1.85 },
       { key: 'runner', url: './models/zombie_runner.glb', kind: 'zombie', targetSize: 1.8 },
@@ -295,7 +296,10 @@ export class AssetLibrary {
           mat.roughness = key === 'brute' ? 0.42 : key === 'hound' ? 0.56 : 0.48;
           mat.envMapIntensity = key === 'hound' ? 0.88 : 0.76;
           // Push textured creatures toward cold cadaverous pallor / deep bruised flesh (zero bright cartoons!)
-          if (key === 'brute') {
+          if (key === 'antler_wraith') {
+            mat.roughness = Math.max(0.45, mat.roughness);
+            mat.envMapIntensity = 0.9;
+          } else if (key === 'brute') {
             mat.color.multiply(new THREE.Color(0x886262));
           } else if (key === 'bloated') {
             mat.color.multiply(new THREE.Color(0x7c8086));
@@ -395,7 +399,7 @@ export class AssetLibrary {
     if (archetype === 'hound') key = 'hound';
     else if (archetype === 'brute') key = 'brute';
     else if (archetype === 'crawler') key = 'crawler';
-    else if (archetype === 'bloated') key = 'bloated';
+    else if (archetype === 'bloated') key = this.zombieAssets.has('antler_wraith') ? 'antler_wraith' : 'bloated';
     else if (archetype === 'runner') {
       // Alternate fast runner & exposed-ribcage Mimic sprinter!
       key = variantSeed % 2 === 0 ? 'rotten' : 'runner';

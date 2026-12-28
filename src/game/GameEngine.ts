@@ -231,6 +231,10 @@ export class GameEngine {
   private weaponMount = new THREE.Group();
   private muzzleLight = new THREE.PointLight(0xffb347, 0, 9);
   private headlamp!: THREE.SpotLight;
+  private extinctionActive = false;
+  private extinctionStage: 'find_power' | 'survive' | 'escape' | 'won' = 'find_power';
+  private extinctionHoldTimer = 90;
+  private extinctionNextCue = 14;
   private mimicCueCooldown = 14;
   private ambientLight: THREE.AmbientLight | null = null;
   private hemiLight: THREE.HemisphereLight | null = null;
@@ -457,8 +461,13 @@ export class GameEngine {
     this.camera.add(this.weaponMount);
     this.muzzleLight.position.set(0.2, -0.1, -0.9);
     this.camera.add(this.muzzleLight);
-    // Diffused tactical weapon light (soft penumbra, natural falloff — zero hard circular sticker!)
-    const headlamp = new THREE.SpotLight(0xeadbc4, 14, 24, 0.58, 0.94, 1.55);
+    // Cinematic warm-dirty halogen tactical flashlight (soft penumbra, zero blown-out white sticker!)
+    const headlamp = new THREE.SpotLight(0xebd8b8, 9.5, 24, 0.56, 0.98, 1.75);
+    headlamp.shadow.mapSize.set(512, 512);
+    headlamp.shadow.camera.near = 0.5;
+    headlamp.shadow.camera.far = 24;
+    headlamp.shadow.bias = -0.0005;
+    headlamp.shadow.normalBias = 0.03;
     // Positioned ahead of the first-person viewmodel so it illuminates the bunker/enemies without blowing out the gun/hands!
     headlamp.position.set(0.12, -0.06, -0.78);
     headlamp.target.position.set(0, -0.14, -11);
@@ -1392,6 +1401,7 @@ export class GameEngine {
           this.horrorDirector.trigger(kind, this.getHorrorCallbacks(), this.apparitionSlots.length, slotIndex);
         },
         listEvents: () => HorrorDirector.listEvents(),
+        startExtinction: () => this.startExtinction(),
         triggerPowerSeq: () => this.beginPowerSequence(),
         getZone: () => this.getCurrentZoneId(),
         diagnostics: () => assetLibrary.getDiagnostics(),
@@ -1580,11 +1590,133 @@ export class GameEngine {
     this.equipViewModel();
 
     this.round = 1;
+    this.extinctionActive = false;
     this.horrorDirector.reset(12.0);
     this.audio.setSilenceDuck(0);
     this.startRound(1);
     this.requestPointerLockSafe();
     this.emitHud(true);
+  }
+
+  /**
+   * PROJECT EXTINCTION — Single-Room 3-Minute Survival-Horror Vertical Slice.
+   * Zero generic zombies: ONE towering rigged Antler Wraith (`THE OBSERVER`) stalks a
+   * darkened, high-fog Loading Bay 04 + Ward 03 while the player restores power, endures
+   * 90s of escalating psychological horror cues, and escapes through the Rail Yard gate.
+   */
+  public startExtinction(): void {
+    this.startNewGame();
+    this.extinctionActive = true;
+    this.extinctionStage = 'find_power';
+    this.extinctionHoldTimer = 90;
+    this.extinctionNextCue = 10;
+    this.zombiesToSpawn = 0;
+    this.spawnTimer = 9999;
+    this.isHoundRound = false;
+    for (const z of this.zombies) this.disposeZombieRig(z);
+    this.zombies = [];
+    this.grenades = 1;
+    this.medkits = 1;
+    this.inventory = [
+      { defId: 'ironhand', mag: WEAPONS.ironhand.magSize, reserve: 16, upgraded: false },
+    ];
+    this.activeSlot = 0;
+    this.equipViewModel();
+    this.fogBlend = 0.85;
+    this.powerOn = false;
+    this.audio.setDarkFogMode(true, 0.22);
+    this.audio.setEnvironment(true, false);
+
+    // Spawn a single towering rigged ANTLER WRAITH (`bloated`) watching from the dark Ward doorway
+    const spawnWraith = (): void => {
+      if (!this.extinctionActive || this.phase === 'menu') return;
+      for (const z of this.zombies) this.disposeZombieRig(z);
+      this.zombies = [];
+      const rig = createZombieRig('bloated', this.settings.mapId);
+      rig.root.position.set(-6.4, 0, -4.6);
+      rig.root.rotation.y = 0.62;
+      this.scene.add(rig.root);
+      this.zombies.push({
+        id: this.nextZombieId++,
+        archetype: 'bloated',
+        rig,
+        x: -6.4,
+        y: 0,
+        z: -4.6,
+        yaw: 0.62,
+        hp: 2600,
+        maxHp: 2600,
+        speed: 2.35,
+        damage: 45,
+        state: 'chasing',
+        windowRef: null,
+        attackTimer: 0.8,
+        boardTimer: 0,
+        animPhase: 0,
+        hitFlash: 0,
+        deathTimer: 0,
+        groanTimer: 6,
+        vaultProgress: 0,
+        vaultDuration: 1.2,
+        vaultStartX: 0,
+        vaultStartZ: 0,
+        vaultDustDone: false,
+        vaultPitch: 0,
+        vaultRoll: 0,
+        vaultScaleY: 1,
+        vaultUndo: [],
+        flankBias: 0,
+        knockVX: 0,
+        knockVZ: 0,
+      });
+    };
+    if (assetLibrary.ready) {
+      spawnWraith();
+    } else {
+      void assetLibrary.preload().then(() => {
+        if (this.extinctionActive && this.phase !== 'menu' && this.zombies.every((z) => !z.rig.isGlb)) {
+          spawnWraith();
+        }
+      });
+    }
+    this.horrorDirector.reset(8.0);
+    this.showBanner('EXTINCTION · SECTOR 04', 'RESTORE THE BREAKER · DO NOT LOOK AWAY', 4.0);
+    this.emitHud(true);
+  }
+
+  private updateExtinctionSequence(dt: number): void {
+    this.zombiesToSpawn = 0;
+    this.extinctionNextCue -= dt;
+    if (this.extinctionNextCue <= 0) {
+      this.extinctionNextCue = 18 + Math.random() * 14;
+      const ev: HorrorEventKind[] = ['dead_silence', 'walking_knocks', 'hatch_rattle', 'partition_breath', 'blackout'];
+      const pick = ev[Math.floor(Math.random() * ev.length)];
+      this.horrorDirector.trigger(pick, this.getHorrorCallbacks(), this.apparitionSlots.length);
+    }
+    if (this.extinctionStage === 'find_power' && this.powerOn) {
+      this.extinctionStage = 'survive';
+      this.extinctionHoldTimer = 90;
+      this.showBanner('POWER ENGAGED', 'SURVIVE 90 SECONDS · RAIL YARD GATE SEALED', 3.4);
+      this.horrorDirector.trigger('rail_release', this.getHorrorCallbacks(), this.apparitionSlots.length);
+    } else if (this.extinctionStage === 'survive') {
+      this.extinctionHoldTimer -= dt;
+      if (this.extinctionHoldTimer <= 0) {
+        this.extinctionStage = 'escape';
+        const west = this.builtMap.doors.find((d) => d.spec.id === 'depot_west_gate');
+        if (west) {
+          west.opened = true;
+          west.openProgress = 1;
+          west.mesh.position.y = west.baseY + west.spec.height + 0.8;
+          this.refreshDoorPathfinding();
+        }
+        this.audio.playPowerUp();
+        this.showBanner('RAIL YARD OPEN', 'CROSS THE NORTH GATE TO ESCAPE', 4.0);
+      }
+    } else if (this.extinctionStage === 'escape' && this.pz < -7.8) {
+      this.extinctionStage = 'won';
+      this.audio.playPowerUp();
+      this.showBanner('SURVIVED EXTINCTION', 'CONTAINMENT BREACHED · YOU MADE IT OUT', 6.0);
+    }
   }
 
   public resumeGame(): void {
@@ -1620,6 +1752,7 @@ export class GameEngine {
     this.horrorDirector.reset(12.0);
     this.audio.playMenuClick('back');
     this.phase = 'menu';
+    this.extinctionActive = false;
     this.menuRenderAccum = 1;
     this.needsStaticRender = true;
     this.fogBlend = 0;
@@ -1697,6 +1830,11 @@ export class GameEngine {
     }
     this.renderer.setPixelRatio(dpr);
     this.renderer.shadowMap.enabled = this.effectiveTier === 'high';
+    // Keep moon shadow map cached for static depot shadows; headlamp stays shadowless
+    // so cached shadowMap.autoUpdate = false never freezes stale flashlight shadows or clips walls.
+    if (this.headlamp) {
+      this.headlamp.castShadow = false;
+    }
     if (this.effectiveTier === 'high') {
       this.renderer.shadowMap.needsUpdate = true;
     }
@@ -2161,7 +2299,7 @@ export class GameEngine {
     if (this.headlamp) {
       const flick = 1 - hd.flashlightFlicker * 0.78;
       this.headlamp.intensity = this.devFlashlightEnabled
-        ? 14 * THREE.MathUtils.lerp(1.0, 1.25, this.fogBlend) * (1 + hd.blackout * 0.18) * flick
+        ? (this.extinctionActive ? 8.2 : 9.5) * THREE.MathUtils.lerp(1.0, 1.22, this.fogBlend) * (1 + hd.blackout * 0.14) * flick
         : 0;
       this.headlamp.distance = THREE.MathUtils.lerp(24, 17, Math.min(1, this.fogBlend + hd.eventFog * 0.5));
       if (!this.settings.reducedMotion && this.phase === 'playing') {
@@ -2175,6 +2313,9 @@ export class GameEngine {
     // Update pulsing biological nightmare shader uniforms (intensity-scaled)
     updateOrganicUniforms(this.worldTime, this.settings.horrorIntensity ?? 'full');
     if (this.mimicCueCooldown > 0) this.mimicCueCooldown -= dt;
+    if (this.extinctionActive && this.phase === 'playing') {
+      this.updateExtinctionSequence(dt);
+    }
 
     // Permanent drifting Round-5 ground fog banks (thickens during 10x fog rounds)
     this.groundFogGroup.visible = true;

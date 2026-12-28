@@ -164,7 +164,8 @@ export function createZombieRig(archetype: ZombieArchetype, mapId: MapId = 'depo
       const mixer = new THREE.AnimationMixer(glb.root);
       const actions: Record<string, THREE.AnimationAction> = {};
       const isHound = archetype === 'hound';
-      const map: Record<ZombieAnimState, string[]> = isHound
+      const isAntlerWraith = archetype === 'bloated';
+      const map: Record<ZombieAnimState, string[]> = isHound || isAntlerWraith
         ? {
             walk: ['Walk'],
             run: ['Run', 'Walk'],

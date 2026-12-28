@@ -9,6 +9,7 @@ let engine: GameEngine;
 
 const hud = new HudController(initialSettings, {
   onDeploy: () => engine.startNewGame(),
+  onExtinction: () => engine.startExtinction(),
   onResume: () => engine.resumeGame(),
   onRestart: () => engine.startNewGame(),
   onReturnToMenu: () => engine.returnToMenu(),

@@ -30,7 +30,8 @@ export function applyOrganicNightmareShader(
   const pulseFreq = opts.pulseFreq ?? 2.3;
   const wetSheen = opts.wetSheen ?? 0.26;
   const crimsonWrap = opts.crimsonWrap ?? 0.22;
-  const cacheKey = opts.key ?? `nz_org_${pulseAmp.toFixed(3)}_${pulseFreq.toFixed(2)}_${wetSheen.toFixed(2)}`;
+  // Single shared GLSL program cache key avoids compiling extra shader variants per archetype!
+  const cacheKey = 'nz_org_v1';
 
   // Avoid double-patching if shared material was already upgraded
   if (mat.userData?.nzOrganicPatched) return mat;
