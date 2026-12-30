@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="46" viewBox="0 0 164 46" role="img" aria-label="REPORT BUG">
+  <rect x="0.5" y="0.5" width="163" height="45" fill="#181a1e" stroke="#4e4b45" stroke-width="1"/>
+  <rect x="0" y="0" width="4" height="46" fill="#d4943a"/>
+  <text x="16" y="21" font-family="ui-monospace,Consolas,monospace" font-size="13" font-weight="700" letter-spacing="1.6" fill="#c9b59c">REPORT BUG</text>
+  <text x="16" y="36" font-family="ui-monospace,Consolas,monospace" font-size="9" letter-spacing="1.4" fill="#b7aa96">ISSUES</text>
+</svg>
