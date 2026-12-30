@@ -410,8 +410,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
 
 export const MYSTERY_BOX_COST = 475;
 export const PACK_A_PUNCH_COST = 2500;
-export const BASE_PLAYER_HEALTH = 100;
-export const JUG_PLAYER_HEALTH = 250;
+export const BASE_PLAYER_HEALTH = 500;
+export const JUG_PLAYER_HEALTH = 750;
 export const PLAYER_EYE_HEIGHT = 1.68;
 export const PLAYER_CROUCH_HEIGHT = 1.1;
 export const PLAYER_RADIUS = 0.42;
