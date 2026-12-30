@@ -29,6 +29,8 @@ export class HudController {
     pause: document.getElementById('pause-overlay')!,
     gameover: document.getElementById('gameover-overlay')!,
     dmgVig: document.getElementById('vignette-damage')!,
+    dmgArc: document.getElementById('damage-arc'),
+    lowHpVig: document.getElementById('vignette-lowhp'),
     healVig: document.getElementById('vignette-heal')!,
     nukeFlash: document.getElementById('flash-nuke')!,
     zone: document.getElementById('hud-zone')!,
@@ -44,6 +46,7 @@ export class HudController {
     crosshairWrap: document.getElementById('crosshair-wrap')!,
     crosshair: document.getElementById('crosshair')!,
     hitmarker: document.getElementById('hitmarker')!,
+    soundCaptions: document.getElementById('sound-captions'),
     interact: document.getElementById('interact-prompt')!,
     interactKey: document.getElementById('interact-key')!,
     interactLabel: document.getElementById('interact-label')!,
@@ -97,6 +100,9 @@ export class HudController {
   private lastInteractKey = '';
   private lastReloadPct = -1;
   private lastDmgVig = '';
+  private lastDmgArcOp = '';
+  private lastDmgAngle = '';
+  private lastLowHpVig = '';
   private lastHealVig = '';
   private lastNukeVig = '';
   private lastHmAlpha = '';
@@ -203,9 +209,21 @@ export class HudController {
     bindRange('set-fov', 'val-fov', (v) => `${Math.round(v)}°`, 'fov');
     bindRange('set-master', 'val-master', (v) => `${Math.round(v * 100)}%`, 'masterVolume');
     bindRange('set-sfx', 'val-sfx', (v) => `${Math.round(v * 100)}%`, 'sfxVolume');
+    if (document.getElementById('set-creature')) {
+      bindRange('set-creature', 'val-creature', (v) => `${Math.round(v * 100)}%`, 'creatureVolume');
+    }
     bindRange('set-music', 'val-music', (v) => `${Math.round(v * 100)}%`, 'musicVolume');
     bindRange('set-amb', 'val-amb', (v) => `${Math.round(v * 100)}%`, 'ambienceVolume');
     bindRange('set-ui', 'val-ui', (v) => `${Math.round(v * 100)}%`, 'uiVolume');
+    if (document.getElementById('set-brightness')) {
+      bindRange('set-brightness', 'val-brightness', (v) => `${Math.round(v * 100)}%`, 'brightness');
+    }
+    if (document.getElementById('set-touch-sens')) {
+      bindRange('set-touch-sens', 'val-touch-sens', (v) => v.toFixed(1), 'touchSensitivity');
+    }
+    document.getElementById('btn-open-credits')?.addEventListener('click', () => {
+      (document.getElementById('credits-dialog') as HTMLDialogElement | null)?.showModal();
+    });
 
     const gfx = document.getElementById('set-gfx') as HTMLSelectElement;
     gfx.addEventListener('change', () => {
@@ -277,8 +295,9 @@ export class HudController {
       document.getElementById('btn-mature-reduced')?.addEventListener('click', () => closeMature('reduced'));
     }
 
-    const bindCheck = (id: string, key: 'muted' | 'invertY' | 'showCrosshair' | 'reducedMotion'): void => {
-      const cb = document.getElementById(id) as HTMLInputElement;
+    const bindCheck = (id: string, key: 'muted' | 'invertY' | 'showCrosshair' | 'reducedMotion' | 'reducedFlashing' | 'audioReducedIntensity' | 'directionalCaptions'): void => {
+      const cb = document.getElementById(id) as HTMLInputElement | null;
+      if (!cb) return;
       cb.addEventListener('change', () => {
         this.settings[key] = cb.checked;
         saveSettings(this.settings);
@@ -289,6 +308,9 @@ export class HudController {
     bindCheck('set-invert', 'invertY');
     bindCheck('set-crosshair', 'showCrosshair');
     bindCheck('set-reduced', 'reducedMotion');
+    bindCheck('set-reduced-flash', 'reducedFlashing');
+    bindCheck('set-audio-reduced', 'audioReducedIntensity');
+    bindCheck('set-captions', 'directionalCaptions');
   }
 
   private syncSettingsInputs(): void {
@@ -310,9 +332,18 @@ export class HudController {
     setRange('set-fov', this.settings.fov, (v) => `${Math.round(v)}°`, 'val-fov');
     setRange('set-master', this.settings.masterVolume, (v) => `${Math.round(v * 100)}%`, 'val-master');
     setRange('set-sfx', this.settings.sfxVolume, (v) => `${Math.round(v * 100)}%`, 'val-sfx');
+    if (document.getElementById('set-creature')) {
+      setRange('set-creature', this.settings.creatureVolume ?? 0.85, (v) => `${Math.round(v * 100)}%`, 'val-creature');
+    }
     setRange('set-music', this.settings.musicVolume, (v) => `${Math.round(v * 100)}%`, 'val-music');
     setRange('set-amb', this.settings.ambienceVolume, (v) => `${Math.round(v * 100)}%`, 'val-amb');
     setRange('set-ui', this.settings.uiVolume, (v) => `${Math.round(v * 100)}%`, 'val-ui');
+    if (document.getElementById('set-brightness')) {
+      setRange('set-brightness', this.settings.brightness ?? 1.0, (v) => `${Math.round(v * 100)}%`, 'val-brightness');
+    }
+    if (document.getElementById('set-touch-sens')) {
+      setRange('set-touch-sens', this.settings.touchSensitivity ?? 1.0, (v) => v.toFixed(1), 'val-touch-sens');
+    }
     (document.getElementById('set-gfx') as HTMLSelectElement).value = this.settings.graphics;
     const fpsCap = document.getElementById('set-fpscap') as HTMLSelectElement | null;
     if (fpsCap) fpsCap.value = this.settings.frameCap ?? '60';
@@ -324,6 +355,28 @@ export class HudController {
     (document.getElementById('set-invert') as HTMLInputElement).checked = this.settings.invertY;
     (document.getElementById('set-crosshair') as HTMLInputElement).checked = this.settings.showCrosshair;
     (document.getElementById('set-reduced') as HTMLInputElement).checked = this.settings.reducedMotion;
+    const rf = document.getElementById('set-reduced-flash') as HTMLInputElement | null;
+    if (rf) rf.checked = Boolean(this.settings.reducedFlashing);
+    const ar = document.getElementById('set-audio-reduced') as HTMLInputElement | null;
+    if (ar) ar.checked = Boolean(this.settings.audioReducedIntensity);
+    const cap = document.getElementById('set-captions') as HTMLInputElement | null;
+    if (cap) cap.checked = Boolean(this.settings.directionalCaptions);
+  }
+
+  private captionHideTimer: number | null = null;
+  public showSoundCaption(text: string): void {
+    const el = this.el.soundCaptions;
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('hidden');
+    if (this.captionHideTimer !== null) window.clearTimeout(this.captionHideTimer);
+    this.captionHideTimer = window.setTimeout(() => {
+      el.classList.add('hidden');
+    }, 2600);
+  }
+
+  public clearSoundCaption(): void {
+    if (this.el.soundCaptions) this.el.soundCaptions.classList.add('hidden');
   }
 
   public setCoopStatus(status: string, code: string | null, isActive: boolean): void {
@@ -370,8 +423,27 @@ export class HudController {
       this.el.coopDialog.close();
     }
 
-    const dmgOp = s.damageAlpha.toFixed(2);
+    const dmgOp = Math.min(0.62, s.damageAlpha * 0.72).toFixed(2);
     if (dmgOp !== this.lastDmgVig) { this.lastDmgVig = dmgOp; this.el.dmgVig.style.opacity = dmgOp; }
+    if (this.el.dmgArc) {
+      const arcOp = Math.min(1.0, s.damageAlpha * 1.15).toFixed(2);
+      if (arcOp !== this.lastDmgArcOp) {
+        this.lastDmgArcOp = arcOp;
+        this.el.dmgArc.style.opacity = arcOp;
+      }
+      const deg = `${Math.round(((s.damageHitAngle ?? 0) * 180) / Math.PI)}deg`;
+      if (deg !== this.lastDmgAngle) {
+        this.lastDmgAngle = deg;
+        this.el.dmgArc.style.setProperty('--hit-angle', deg);
+      }
+    }
+    if (this.el.lowHpVig) {
+      const lowOp = Math.max(0, Math.min(0.75, s.lowHpVignette ?? 0)).toFixed(2);
+      if (lowOp !== this.lastLowHpVig) {
+        this.lastLowHpVig = lowOp;
+        this.el.lowHpVig.style.opacity = lowOp;
+      }
+    }
     const healOp = s.healPulse.toFixed(2);
     if (healOp !== this.lastHealVig) { this.lastHealVig = healOp; this.el.healVig.style.opacity = healOp; }
     const nukeOp = s.nukeFlash.toFixed(2);

@@ -6,6 +6,7 @@ import type { MapBlueprint } from './MapData';
 import type { TextureFactory } from './TextureFactory';
 import { applyWorldBoxUVs, applyWorldPlaneUVs, batchStaticMeshes, buildWorldDetail, type LivingWorldParticles } from './WorldDetail';
 import { buildWorldExpansion, type ExpansionDiagnostics } from './WorldExpansion';
+import { buildBlackAnatomy, type AnatomyDiagnostics } from './BlackAnatomy';
 
 // Attach `three-mesh-bvh` spatial acceleration once for ultra-fast bullet/wall raycasting
 const geoProto = THREE.BufferGeometry.prototype as unknown as {
@@ -113,9 +114,15 @@ export interface BuiltMap {
     silhouetteSlot?: number,
     silhouetteAlpha?: number,
     playerX?: number,
-    playerZ?: number
+    playerZ?: number,
+    anyYardDoorOpen?: boolean,
+    westDoorOpen?: boolean,
+    eastDoorOpen?: boolean,
+    zoneId?: string
   ) => void;
   getExpansionDiagnostics: () => ExpansionDiagnostics;
+  getAnatomyDiagnostics: () => AnatomyDiagnostics | null;
+  forceAnatomyVisit: (zoneId: string, count: number) => void;
   dispose: () => void;
 }
 
@@ -937,9 +944,24 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
     trackTex
   );
 
+  // NZ-004: OPERATION BLACK ANATOMY — Original Blender horror hero assets, 5 contamination patterns,
+  // localized chiaroscuro light cones & 4 subtle between-visit mutations (lazy-loaded after P0!).
+  const anatomyHandle = enableDust
+    ? buildBlackAnatomy(root, tex, trackGeo, trackMat, trackTex)
+    : null;
+
   // Merge static opaque non-interactive meshes sharing the same material & shadow flag
-  // (keeps doors, window boards, mystery box, pack-a-punch, power switch, trap, expansion & bulletMeshes intact!)
-  const skipBatch = new Set<THREE.Object3D>([mbGroup, papGroup, psGroup, frameGroup, arcGroup, expansionHandle.group, ...bulletMeshes]);
+  // (keeps doors, window boards, mystery box, pack-a-punch, power switch, trap, expansion, anatomy & bulletMeshes intact!)
+  const skipBatch = new Set<THREE.Object3D>([
+    mbGroup,
+    papGroup,
+    psGroup,
+    frameGroup,
+    arcGroup,
+    expansionHandle.group,
+    ...(anatomyHandle ? [anatomyHandle.group] : []),
+    ...bulletMeshes,
+  ]);
   for (const d of doors) skipBatch.add(d.mesh);
   for (const w of windows) for (const b of w.boards) skipBatch.add(b);
   batchStaticMeshes(root, skipBatch);
@@ -985,6 +1007,7 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
   ]);
   const dispose = (): void => {
     expansionHandle.dispose();
+    anatomyHandle?.dispose();
     detailHandles.dispose();
     const seenGeo = new Set<THREE.BufferGeometry>();
     const seenMat = new Set<THREE.Material>();
@@ -1062,11 +1085,33 @@ export function buildMap(blueprint: MapBlueprint, tex: TextureFactory, enableDus
       cooldown: 0,
     },
     dustPoints,
-    updateDetail: (dt, worldTime, powerOn, fogBlend, powerDip, particles, enableFx, blackout = 0, silhouetteSlot, silhouetteAlpha, playerX, playerZ) => {
-      detailHandles.update(dt, worldTime, powerOn, fogBlend, powerDip, particles, enableFx, blackout, silhouetteSlot, silhouetteAlpha);
-      expansionHandle.update(worldTime, powerOn, blackout, playerX, playerZ);
+    updateDetail: (dt, worldTime, powerOn, fogBlend, powerDip, particles, enableFx, blackout = 0, silhouetteSlot, silhouetteAlpha, playerX, playerZ, anyYardDoorOpen = false, westDoorOpen = false, eastDoorOpen = false, zoneId) => {
+      detailHandles.update(dt, worldTime, powerOn, fogBlend, powerDip, particles, enableFx, blackout, silhouetteSlot, silhouetteAlpha, playerX, playerZ, anyYardDoorOpen);
+      expansionHandle.update(worldTime, powerOn, blackout, playerX, playerZ, westDoorOpen, eastDoorOpen);
+      if (anatomyHandle) {
+        const expVis = expansionHandle.getWingVisibility();
+        const hideBay =
+          playerX !== undefined &&
+          playerZ !== undefined &&
+          ((playerX < -17.6 && playerZ > -27.2) || playerZ < -27.8 || playerX > 17.6);
+        const hideYard = playerZ !== undefined && playerZ > -6.6 && !anyYardDoorOpen;
+        anatomyHandle.update(
+          worldTime,
+          powerOn,
+          blackout,
+          playerX,
+          playerZ,
+          zoneId,
+          !hideBay,
+          !hideYard,
+          expVis.sewerVisible,
+          expVis.scifiVisible
+        );
+      }
     },
     getExpansionDiagnostics: expansionHandle.getDiagnostics,
+    getAnatomyDiagnostics: () => anatomyHandle?.getDiagnostics() ?? null,
+    forceAnatomyVisit: (zoneId, count) => anatomyHandle?.forceVisit(zoneId, count),
     dispose,
   };
 }

@@ -3,6 +3,13 @@ import type { ResonanceSource } from 'resonance-audio';
 import type { WeaponId, ZombieArchetype } from '../game/types';
 import { ProceduralDrone } from './ProceduralDrone';
 import { WEAPON_AUDIO_PROFILES, type WeaponAudioProfile } from './WeaponAudioProfiles';
+import {
+  computeDirectionalCaption,
+  computeSilenceFactor,
+  CREATURE_VOCAL_PROFILES,
+  resolveZoneAcousticProfile,
+  shouldVirtualizeVoice,
+} from './DeadAirAcoustics';
 
 export type SurfaceType = 'concrete' | 'dirt' | 'metal' | 'wood';
 
@@ -154,6 +161,7 @@ export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
+  private creatureGain: GainNode | null = null;
   private ambienceGain: GainNode | null = null;
   private uiGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
@@ -166,6 +174,12 @@ export class AudioEngine {
 
   private indoorAmbGain: GainNode | null = null;
   private outdoorAmbGain: GainNode | null = null;
+  private sewerDripGain: GainNode | null = null;
+  private sewerDripPanner: PannerNode | null = null;
+  private cryoHumGain: GainNode | null = null;
+  private cryoHumPanner: PannerNode | null = null;
+  private lastSewerDripLevel = 0;
+  private lastCryoHumLevel = 0;
   private darkFogDroneGain: GainNode | null = null;
   private darkFogWindGain: GainNode | null = null;
   private darkFogActive = false;
@@ -173,6 +187,7 @@ export class AudioEngine {
   private droneDreadLevel = 0;
   // Lazy-loaded Google Resonance Audio (Apache-2.0) binaural room + pooled sources
   private resonanceScene: ResonanceAudio | null = null;
+  private resonanceGain: GainNode | null = null;
   private resonancePool: ResonanceSource[] = [];
   private resonanceCursor = 0;
   private resonanceLoading = false;
@@ -186,13 +201,19 @@ export class AudioEngine {
   // Volumes
   private masterVol = 0.78;
   private sfxVol = 0.85;
+  private creatureVol = 0.85;
   private ambienceVol = 0.52;
   private uiVol = 0.65;
   private musicVol = 0.45;
+  private audioReducedIntensity = false;
+  private directionalCaptions = false;
+  private onCaption: ((text: string, dir: string, cue: string) => void) | null = null;
   private muted = false;
   private isPaused = false;
   private tabHidden = false;
   private silenceDuck = 0;
+  private inActiveCombat = false;
+  private lastTension = 0.2;
   private powerOn = false;
   private isIndoor = true;
   private envInitialized = false;
@@ -203,8 +224,23 @@ export class AudioEngine {
   private lastListenerPitch = Number.NaN;
   private lastListenerAt = 0;
 
+  // NZ-009: 8-zone continuous acoustic beds (pure Web Audio oscillators/noise — zero extra downloads!)
+  private zoneRumbleOsc: OscillatorNode | null = null;
+  private zoneRumbleGain: GainNode | null = null;
+  private zoneVentBp: BiquadFilterNode | null = null;
+  private zoneVentPanner: PannerNode | null = null;
+  private zoneVentGain: GainNode | null = null;
+  private zoneMachOsc: OscillatorNode | null = null;
+  private zoneMachGain: GainNode | null = null;
+  private zoneMetalOsc: OscillatorNode | null = null;
+  private zoneMetalGain: GainNode | null = null;
+  private activeZoneId = 'bay';
+  private deadAirLog: { t: number; cue: string; zone: string; dir: string; silenceDuck: number; voices: number }[] = [];
+
   // Concurrency, cooldowns & non-repeating take tracking
   private activeVoices = 0;
+  private peakActiveVoices = 0;
+  private virtualizedVoices = 0;
   private activeZombieVoices = 0;
   private cooldowns = new Map<string, number>();
   private lastTakeIdx = new Map<string, number>();
@@ -219,13 +255,24 @@ export class AudioEngine {
       if (!AC) return;
       this.ctx = new AC();
 
-      // Master limiter/compressor prevents clipping even during intense hordes + explosions
+      // Stage 1: musical bus compressor preserving punchy dynamic range & spatial clarity
       const comp = this.ctx.createDynamicsCompressor();
-      comp.threshold.value = -8;
-      comp.knee.value = 14;
-      comp.ratio.value = 8;
-      comp.attack.value = 0.002;
-      comp.release.value = 0.12;
+      comp.threshold.value = -12;
+      comp.knee.value = 12;
+      comp.ratio.value = 5;
+      comp.attack.value = 0.004;
+      comp.release.value = 0.14;
+
+      // Stage 2: fast brick-wall safety limiter + -1.2 dB true-peak ceiling (strictly prevents >0 dBFS clipping!)
+      const limiter = this.ctx.createDynamicsCompressor();
+      limiter.threshold.value = -2.2;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.001;
+      limiter.release.value = 0.06;
+
+      const ceilingTrim = this.ctx.createGain();
+      ceilingTrim.gain.value = 0.87; // -1.2 dB headroom against Opus/inter-sample overshoot
 
       this.pauseFilter = this.ctx.createBiquadFilter();
       this.pauseFilter.type = 'lowpass';
@@ -234,6 +281,7 @@ export class AudioEngine {
 
       this.masterGain = this.ctx.createGain();
       this.sfxGain = this.ctx.createGain();
+      this.creatureGain = this.ctx.createGain();
       this.ambienceGain = this.ctx.createGain();
       this.uiGain = this.ctx.createGain();
       this.musicGain = this.ctx.createGain();
@@ -252,14 +300,17 @@ export class AudioEngine {
       this.sfxGain.connect(this.pauseFilter);
       this.sfxGain.connect(this.bunkerReverb).connect(this.bunkerWetGain).connect(this.pauseFilter);
       this.sfxGain.connect(this.outdoorReverb).connect(this.outdoorWetGain).connect(this.pauseFilter);
+      this.creatureGain.connect(this.pauseFilter);
+      this.creatureGain.connect(this.bunkerReverb).connect(this.bunkerWetGain);
       this.ambienceGain.connect(this.pauseFilter);
       this.musicGain.connect(this.pauseFilter);
       this.pauseFilter.connect(this.masterGain);
       // UI stays crisp even when game is paused!
       this.uiGain.connect(this.masterGain);
-      this.masterGain.connect(comp).connect(this.ctx.destination);
+      this.masterGain.connect(comp).connect(limiter).connect(ceilingTrim).connect(this.ctx.destination);
 
       this.noiseBuffer = this.createNoiseBuffer(2.0);
+      this.initZoneAcousticBeds();
       this.proceduralDrone = new ProceduralDrone(this.ctx, this.ambienceGain, this.noiseBuffer);
       this.proceduralDrone.setIntensity(this.darkFogActive ? 0.95 : this.droneDreadLevel, this.darkFogActive);
       this.applyVolumes();
@@ -315,10 +366,132 @@ export class AudioEngine {
     const m = this.muted ? 0 : this.masterVol;
     this.masterGain.gain.setTargetAtTime(m, now, 0.03);
     this.sfxGain.gain.setTargetAtTime(this.sfxVol * duck, now, 0.03);
-    const silMult = Math.max(0.18, 1.0 - this.silenceDuck * 0.82);
+    if (this.creatureGain) {
+      this.creatureGain.gain.setTargetAtTime(this.creatureVol * duck, now, 0.03);
+    }
+    if (this.resonanceGain) {
+      // Keep Resonance FOA creature bus synced live to master + creature slider & pause duck!
+      this.resonanceGain.gain.setTargetAtTime(this.creatureVol * duck, now, 0.03);
+    }
+    const effDuck = computeSilenceFactor(this.lastTension, this.inActiveCombat, this.silenceDuck, this.audioReducedIntensity);
+    const silMult = Math.max(0.06, 1.0 - effDuck * 0.94);
     this.ambienceGain.gain.setTargetAtTime(this.ambienceVol * (this.isPaused ? 0.45 : silMult), now, 0.14);
     this.musicGain.gain.setTargetAtTime(this.musicVol * (this.isPaused ? 0.45 : silMult), now, 0.14);
     this.uiGain.gain.setTargetAtTime(this.uiVol, now, 0.02);
+  }
+
+  public setAudioPreferences(prefs: {
+    creatureVolume?: number;
+    reducedIntensity?: boolean;
+    directionalCaptions?: boolean;
+  }): void {
+    if (prefs.creatureVolume !== undefined) this.creatureVol = Math.max(0, Math.min(1, prefs.creatureVolume));
+    if (prefs.reducedIntensity !== undefined) this.audioReducedIntensity = prefs.reducedIntensity;
+    if (prefs.directionalCaptions !== undefined) this.directionalCaptions = prefs.directionalCaptions;
+    this.applyVolumes();
+  }
+
+  public setCaptionHandler(cb: ((text: string, dir: string, cue: string) => void) | null): void {
+    this.onCaption = cb;
+  }
+
+  public setCombatState(inCombat: boolean, tension = 0.2): void {
+    this.inActiveCombat = inCombat;
+    this.lastTension = tension;
+    this.applyVolumes();
+  }
+
+  private emitDeadAirCue(cue: string, label: string, pos?: { x: number; y: number; z: number }): void {
+    const yaw = Number.isFinite(this.lastListenerYaw) ? this.lastListenerYaw : 0;
+    const cap = pos
+      ? computeDirectionalCaption(this.listenerPos.x, this.listenerPos.z, yaw, pos.x, pos.z, label)
+      : { dir: '• AMBIENT', label, text: `[• AMBIENT] ${label}`, relAngleDeg: 0 };
+    if (this.deadAirLog.length >= 80) this.deadAirLog.shift();
+    this.deadAirLog.push({
+      t: Math.round(performance.now()),
+      cue,
+      zone: this.activeZoneId,
+      dir: cap.dir,
+      silenceDuck: Math.round(this.silenceDuck * 100) / 100,
+      voices: this.activeVoices,
+    });
+    if (this.directionalCaptions && this.onCaption) {
+      this.onCaption(cap.text, cap.dir, cue);
+    }
+  }
+
+  private initZoneAcousticBeds(): void {
+    if (!this.ctx || !this.ambienceGain) return;
+    const ctx = this.ctx;
+    // 1) Underground structural vibration
+    const rOsc = ctx.createOscillator();
+    rOsc.type = 'sine';
+    rOsc.frequency.value = 36;
+    const rGain = ctx.createGain();
+    rGain.gain.value = 0;
+    rOsc.connect(rGain).connect(this.ambienceGain);
+    rOsc.start();
+    this.zoneRumbleOsc = rOsc;
+    this.zoneRumbleGain = rGain;
+    this.ambientNodes.push(rOsc);
+
+    // 2) Directional 3D ventilation duct airflow
+    if (this.noiseBuffer) {
+      const vSrc = ctx.createBufferSource();
+      vSrc.buffer = this.noiseBuffer;
+      vSrc.loop = true;
+      const vBp = ctx.createBiquadFilter();
+      vBp.type = 'bandpass';
+      vBp.frequency.value = 540;
+      vBp.Q.value = 2.6;
+      const vGain = ctx.createGain();
+      vGain.gain.value = 0;
+      if (typeof ctx.createPanner === 'function') {
+        const vp = ctx.createPanner();
+        vp.panningModel = 'HRTF';
+        vp.distanceModel = 'inverse';
+        vp.refDistance = 3.5;
+        vp.maxDistance = 24;
+        vp.positionX.value = -8.5;
+        vp.positionY.value = 4.2;
+        vp.positionZ.value = 4.8;
+        vSrc.connect(vBp).connect(vGain).connect(vp).connect(this.ambienceGain);
+        this.zoneVentPanner = vp;
+      } else {
+        vSrc.connect(vBp).connect(vGain).connect(this.ambienceGain);
+      }
+      vSrc.start();
+      this.zoneVentBp = vBp;
+      this.zoneVentGain = vGain;
+      this.ambientNodes.push(vSrc);
+    }
+
+    // 3) Machinery hum (winds down in pitch smoothly on power loss!)
+    const mOsc = ctx.createOscillator();
+    mOsc.type = 'triangle';
+    mOsc.frequency.value = 54;
+    const mLp = ctx.createBiquadFilter();
+    mLp.type = 'lowpass';
+    mLp.frequency.value = 140;
+    const mGain = ctx.createGain();
+    mGain.gain.value = 0;
+    mOsc.connect(mLp).connect(mGain).connect(this.ambienceGain);
+    mOsc.start();
+    this.zoneMachOsc = mOsc;
+    this.zoneMachGain = mGain;
+    this.ambientNodes.push(mOsc);
+
+    // 4) Hollow metallic railway carriage / grating resonance
+    const mtOsc = ctx.createOscillator();
+    mtOsc.type = 'sine';
+    mtOsc.frequency.value = 118;
+    const mtGain = ctx.createGain();
+    mtGain.gain.value = 0;
+    mtOsc.connect(mtGain).connect(this.ambienceGain);
+    mtOsc.start();
+    this.zoneMetalOsc = mtOsc;
+    this.zoneMetalGain = mtGain;
+    this.ambientNodes.push(mtOsc);
   }
 
   public setListenerTransform(x: number, y: number, z: number, yaw: number, pitch = 0): void {
@@ -393,8 +566,9 @@ export class AudioEngine {
       if (this.disposed || !this.ctx || !this.pauseFilter) return;
       const scene = new ResonanceCtor(this.ctx, { ambisonicOrder: 1 });
       const resGain = this.ctx.createGain();
-      resGain.gain.value = 1.0;
+      resGain.gain.value = this.creatureVol;
       scene.output.connect(resGain).connect(this.pauseFilter);
+      this.resonanceGain = resGain;
       // Pre-allocate fixed 6-source pool so zombie/world audio never leaks `_sources`.
       const pool: ResonanceSource[] = [];
       for (let i = 0; i < 6; i++) {
@@ -450,13 +624,37 @@ export class AudioEngine {
 
   private async preloadAll(): Promise<void> {
     if (!this.ctx) return;
-    // Load weapon & footstep banks first so core combat feels real within milliseconds!
-    const priority = ALL_PRELOAD_URLS.filter((u) => u.includes('/weapons/') || u.includes('/foley/step_'));
-    const rest = ALL_PRELOAD_URLS.filter((u) => !priority.includes(u));
-    await Promise.allSettled(priority.map((u) => this.loadSample(u)));
+    // P0: Starting pistol, concrete footsteps, hurt, UI, door/power cues (bounded concurrency = 4)
+    const isP0 = (u: string) =>
+      u.includes('pistol') ||
+      u.includes('/foley/step_concrete_') ||
+      u.includes('/foley/player_hurt') ||
+      u.includes('/ui/') ||
+      u.includes('blast_door_open') ||
+      u.includes('power_lever');
+    const isP2 = (u: string) => u.includes('/ambience/');
+    const p0 = ALL_PRELOAD_URLS.filter(isP0);
+    const p2 = ALL_PRELOAD_URLS.filter((u) => !isP0(u) && isP2(u));
+    const p1 = ALL_PRELOAD_URLS.filter((u) => !isP0(u) && !isP2(u));
+
+    const runPool = async (urls: string[], concurrency: number) => {
+      let idx = 0;
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, urls.length) }, async () => {
+          while (idx < urls.length && !this.disposed) {
+            await this.loadSample(urls[idx++]);
+          }
+        })
+      );
+    };
+
+    await runPool(p0, 4);
     if (this.disposed) return;
-    await Promise.allSettled(rest.map((u) => this.loadSample(u)));
-    // Start looping real studio ambience beds once decoded!
+    await runPool(p1, 4);
+    if (this.disposed) return;
+    await runPool(p2, 2);
+    if (this.disposed) return;
+    // Start looping real studio & spatial ambience beds once decoded!
     this.startLoadedAmbienceLoops();
   }
 
@@ -515,6 +713,18 @@ export class AudioEngine {
     if (!opts.loop) {
       if (this.activeVoices >= MAX_ACTIVE_VOICES) return null;
       if (opts.isZombie && this.activeZombieVoices >= MAX_ZOMBIE_VOICES) return null;
+      if (opts.pos) {
+        const d = Math.hypot(
+          opts.pos.x - this.listenerPos.x,
+          opts.pos.y - this.listenerPos.y,
+          opts.pos.z - this.listenerPos.z
+        );
+        const critical = opts.bus === 'ui' || (!opts.isZombie && opts.bus === undefined && d < 6);
+        if (shouldVirtualizeVoice(d, opts.maxDist ?? 36, critical)) {
+          this.virtualizedVoices++;
+          return null;
+        }
+      }
     }
 
     const ctx = this.ctx;
@@ -532,10 +742,10 @@ export class AudioEngine {
       const filt = ctx.createBiquadFilter();
       filt.type = opts.filterType ?? 'lowpass';
       let hz = opts.filterHz ?? 18000;
-      // Stronger frequency-dependent door/wall occlusion so locked-room zombies sound truly muffled!
-      if (opts.occluded) hz = Math.min(hz, 620);
+      // Stronger frequency-dependent door/wall occlusion so locked-room sources sound truly muffled!
+      if (opts.occluded) hz = Math.min(hz, 460);
       filt.frequency.value = hz;
-      filt.Q.value = opts.occluded ? 0.9 : 0.7;
+      filt.Q.value = opts.occluded ? 0.85 : 0.7;
       head.connect(filt);
       head = filt;
     }
@@ -543,16 +753,20 @@ export class AudioEngine {
     head.connect(gainNode);
     head = gainNode;
 
-    // Route spatialized zombie/environmental dread voices through Resonance Audio FOA room engine
-    if (opts.pos && (opts.isZombie || opts.bus === 'ambience') && this.resonancePool.length > 0 && !opts.loop) {
+    // Route spatialized ZOMBIE voices through Resonance Audio FOA (controlled live by `resonanceGain` = `creatureVol`).
+    // Route spatialized AMBIENT voices through HRTF Panner -> `ambienceGain` so dynamic silence NEVER gets bypassed!
+    if (opts.pos && opts.isZombie && this.resonancePool.length > 0 && !opts.loop) {
       const rSrc = this.resonancePool[this.resonanceCursor % this.resonancePool.length];
       this.resonanceCursor++;
       rSrc.setMinDistance(Math.max(1, (opts.refDist ?? 4.5) * 0.7));
       rSrc.setMaxDistance(opts.maxDist ?? 36);
       rSrc.setPosition(opts.pos.x, opts.pos.y, opts.pos.z);
-      gainNode.gain.value = Math.max(0, Math.min(1.8, (opts.gain ?? 0.6) * (opts.occluded ? 0.72 : 1.05)));
+      gainNode.gain.value = Math.max(0, Math.min(1.6, (opts.gain ?? 0.6) * (opts.occluded ? 0.36 : 1.0)));
       head.connect(rSrc.input);
     } else {
+      if (opts.occluded) {
+        gainNode.gain.value *= 0.36;
+      }
       if (opts.pos && typeof ctx.createPanner === 'function') {
         const panner = ctx.createPanner();
         panner.panningModel = 'HRTF';
@@ -574,13 +788,16 @@ export class AudioEngine {
             ? this.ambienceGain
             : opts.bus === 'music'
               ? this.musicGain
-              : this.sfxGain;
+              : opts.isZombie && this.creatureGain
+                ? this.creatureGain
+                : this.sfxGain;
       if (!dest) return null;
       head.connect(dest);
     }
 
     if (!opts.loop) {
       this.activeVoices++;
+      if (this.activeVoices > this.peakActiveVoices) this.peakActiveVoices = this.activeVoices;
       if (opts.isZombie) this.activeZombieVoices++;
       src.onended = () => {
         this.activeVoices = Math.max(0, this.activeVoices - 1);
@@ -792,49 +1009,67 @@ export class AudioEngine {
    * Keeps audio subtle and distinct (silence is part of the tension).
    */
   public setZoneAcoustics(zoneId: string): void {
-    if (!this.ctx || zoneId === this.lastZoneAcousticId) return;
-    this.lastZoneAcousticId = zoneId;
-    const isOutdoor = zoneId === 'yard' || zoneId === 'switchyard';
+    const profile = resolveZoneAcousticProfile(zoneId);
+    if (!this.ctx || profile.id === this.lastZoneAcousticId) return;
+    this.lastZoneAcousticId = profile.id;
+    this.activeZoneId = profile.id;
     if (this.resonanceScene) {
-      const dims =
-        zoneId === 'boxcar'
-          ? { width: 7.8, height: 2.8, depth: 2.8 }
-          : zoneId === 'ward'
-            ? { width: 7.3, height: 4.8, depth: 6.1 }
-            : zoneId === 'admin'
-              ? { width: 7.3, height: 4.8, depth: 6.1 }
-              : zoneId === 'tunnel'
-                ? { width: 4.9, height: 3.4, depth: 11.5 }
-                : zoneId === 'chamber'
-                  ? { width: 6.5, height: 4.6, depth: 5.5 }
-                  : zoneId === 'power'
-                    ? { width: 8.4, height: 5.2, depth: 5.4 }
-                    : isOutdoor
-                      ? { width: 42, height: 18, depth: 26 }
-                      : { width: 23, height: 5.4, depth: 13.3 };
-      const mat =
-        zoneId === 'boxcar' || zoneId === 'tunnel'
-          ? { left: 'metal', right: 'metal', front: 'metal', back: 'metal', down: 'wood-panel', up: 'metal' }
-          : zoneId === 'ward'
-            ? { left: 'ceramic-tile', right: 'ceramic-tile', front: 'glass-thin', back: 'brick-bare', down: 'linoleum-on-concrete', up: 'concrete-block-coarse' }
-            : zoneId === 'admin'
-              ? { left: 'plaster-smooth', right: 'plaster-smooth', front: 'glass-thin', back: 'brick-bare', down: 'linoleum-on-concrete', up: 'acoustic-ceiling-tiles' }
-              : isOutdoor
-                ? { left: 'transparent', right: 'transparent', front: 'brick-bare', back: 'transparent', down: 'gravel', up: 'transparent' }
-                : { left: 'concrete-block-coarse', right: 'concrete-block-coarse', front: 'brick-bare', back: 'brick-bare', down: 'concrete-block-coarse', up: 'metal' };
       try {
-        this.resonanceScene.setRoomProperties(dims, mat as unknown as Parameters<ResonanceAudio['setRoomProperties']>[1]);
+        this.resonanceScene.setRoomProperties(
+          profile.dims,
+          profile.materials as unknown as Parameters<ResonanceAudio['setRoomProperties']>[1]
+        );
       } catch {
         // Ignore if Resonance room props unavailable
       }
     }
     const now = this.ctx.currentTime;
+    const tc = profile.transitionSec;
     if (this.bunkerWetGain && this.outdoorWetGain) {
-      const bw =
-        zoneId === 'boxcar' ? 0.36 : zoneId === 'tunnel' ? 0.34 : zoneId === 'chamber' ? 0.32 : isOutdoor ? 0.06 : 0.26;
-      const ow = isOutdoor ? 0.28 : 0.04;
-      this.bunkerWetGain.gain.setTargetAtTime(bw, now, 0.35);
-      this.outdoorWetGain.gain.setTargetAtTime(ow, now, 0.35);
+      this.bunkerWetGain.gain.setTargetAtTime(profile.bunkerWet, now, tc);
+      this.outdoorWetGain.gain.setTargetAtTime(profile.outdoorWet, now, tc);
+    }
+    const intensityScale = this.audioReducedIntensity ? 0.55 : 1.0;
+    if (this.zoneRumbleOsc && this.zoneRumbleGain) {
+      this.zoneRumbleOsc.frequency.setTargetAtTime(profile.rumbleHz, now, tc);
+      this.zoneRumbleGain.gain.setTargetAtTime(profile.rumbleGain * intensityScale, now, tc);
+    }
+    if (this.zoneVentBp && this.zoneVentGain) {
+      this.zoneVentBp.frequency.setTargetAtTime(profile.ventHz, now, tc);
+      this.zoneVentGain.gain.setTargetAtTime(profile.ventGain * intensityScale, now, tc);
+      if (this.zoneVentPanner) {
+        this.zoneVentPanner.positionX.setTargetAtTime(profile.ventPos.x, now, tc);
+        this.zoneVentPanner.positionY.setTargetAtTime(profile.ventPos.y, now, tc);
+        this.zoneVentPanner.positionZ.setTargetAtTime(profile.ventPos.z, now, tc);
+      }
+    }
+    if (this.zoneMachOsc && this.zoneMachGain) {
+      const targetHz = this.powerOn ? profile.machineryHz : Math.max(18, profile.machineryHz * 0.42);
+      const targetGain = this.powerOn ? profile.machineryGain : profile.machineryGain * 0.2;
+      this.zoneMachOsc.frequency.setTargetAtTime(targetHz, now, this.powerOn ? tc : 1.2);
+      this.zoneMachGain.gain.setTargetAtTime(targetGain * intensityScale, now, tc);
+    }
+    if (this.zoneMetalOsc && this.zoneMetalGain) {
+      this.zoneMetalGain.gain.setTargetAtTime(profile.metalResGain * intensityScale, now, tc);
+    }
+  }
+
+  /** Machinery pitch & hum winding smoothly down into dead air after power loss. */
+  public playMachineryWindDown(isOff: boolean): void {
+    if (!this.ctx || !this.zoneMachOsc || !this.zoneMachGain) return;
+    const now = this.ctx.currentTime;
+    const profile = resolveZoneAcousticProfile(this.activeZoneId);
+    const scale = this.audioReducedIntensity ? 0.55 : 1.0;
+    if (isOff) {
+      this.zoneMachOsc.frequency.cancelScheduledValues(now);
+      this.zoneMachOsc.frequency.setValueAtTime(profile.machineryHz, now);
+      this.zoneMachOsc.frequency.exponentialRampToValueAtTime(16, now + 2.4);
+      this.zoneMachGain.gain.setTargetAtTime(0.008 * scale, now + 0.4, 0.85);
+      this.emitDeadAirCue('machinery_winddown', 'MACHINERY WINDING DOWN');
+    } else {
+      this.zoneMachOsc.frequency.setTargetAtTime(profile.machineryHz, now, 0.9);
+      this.zoneMachGain.gain.setTargetAtTime(profile.machineryGain * scale, now, 0.7);
+      this.emitDeadAirCue('machinery_restart', 'GENERATOR HUM RETURNING');
     }
   }
 
@@ -844,6 +1079,7 @@ export class AudioEngine {
     if (!this.canPlay('doorPress', 1800)) return;
     this.playBuffer('./audio/ambience/creepy_impact.ogg', { gain: 0.42, rate: 0.72 + Math.random() * 0.14, pos, refDist: 3.5, maxDist: 28, filterHz: 950 });
     this.playBuffer('./audio/ambience/metal_creak.ogg', { gain: 0.28, rate: 0.85, pos, refDist: 3.0, maxDist: 24, filterHz: 1800 });
+    this.emitDeadAirCue('door_pressure', 'IMPACT AGAINST SEALED DOOR', pos);
   }
 
   /** Dead facility PA carrier tone collapsing into filtered static burst. */
@@ -891,6 +1127,449 @@ export class AudioEngine {
     if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
     if (!this.canPlay('underScrape', 2200)) return;
     this.playBuffer('./audio/ambience/chains_creak.ogg', { gain: 0.30, rate: 1.18 + Math.random() * 0.2, pos, refDist: 3.0, maxDist: 24, filterHz: 2200 });
+  }
+
+  // --- NZ-006: THE WATCHING FACILITY (subtle, non-spiking spatial psychological horror audio) ---
+
+  /** #1: Dry metallic tick / latch click when an observation-window figure vanishes behind a turn. */
+  public playSoftLatchClick(pos: { x: number; y: number; z: number }): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('latchClick', 1600)) return;
+    this.playBuffer('./audio/ambience/metal_creak.ogg', { gain: 0.18, rate: 1.85, pos, refDist: 2.5, maxDist: 22, filterHz: 2100 });
+  }
+
+  /** #2: Echo footstep behind the player imitating their gait, then continuing after they stop. */
+  public playMimicFootstep(playerX: number, playerZ: number, playerYaw: number, isExtraAfterStop: boolean, stepIdx: number): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    const dist = isExtraAfterStop ? Math.max(1.8, 3.6 - stepIdx * 0.32) : 3.9 + (stepIdx % 2) * 0.35;
+    const lat = (stepIdx % 2 === 0 ? -1 : 1) * 0.28;
+    const bx = playerX + Math.sin(playerYaw) * dist + Math.cos(playerYaw) * lat;
+    const bz = playerZ + Math.cos(playerYaw) * dist - Math.sin(playerYaw) * lat;
+    const url = this.pickUrl('mimicStep', SAMPLE_POOLS.footsteps.concrete.walk);
+    this.playBuffer(url, {
+      gain: isExtraAfterStop ? 0.34 : 0.24,
+      rate: isExtraAfterStop ? 0.78 + (stepIdx % 2) * 0.05 : 0.88 + Math.random() * 0.06,
+      pos: { x: bx, y: 0.1, z: bz },
+      refDist: 2.5,
+      maxDist: 24,
+      filterHz: isExtraAfterStop ? 1550 : 1200,
+    });
+    this.emitDeadAirCue(isExtraAfterStop ? 'mimic_step_stop' : 'mimic_step', 'FOOTSTEPS STOPPING BEHIND', { x: bx, y: 0.1, z: bz });
+  }
+
+  /** #3: Heavy pounding impact strictly inside the sealed railway carriage (`z=-15.2`). */
+  public playFreightImpact(pos: { x: number; y: number; z: number }, beat: number): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    this.playBuffer('./audio/ambience/creepy_impact.ogg', {
+      gain: beat === 2 ? 0.42 : 0.32,
+      rate: 0.62 + beat * 0.08,
+      pos,
+      refDist: 4.0,
+      maxDist: 34,
+      filterHz: 780 + beat * 120,
+    });
+    if (beat >= 1) this.playSubThump(44 + beat * 5, 0.55, 0.22);
+  }
+
+  /** #4: Distorted emergency PA chime + garbled radio cadence cut sharply mid-sentence into silence. */
+  public playEmergencyAnnouncement(pos: { x: number; y: number; z: number }): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('emergPA', 5000)) return;
+    const now = this.ctx.currentTime;
+    // Two-note institutional evacuation chime (soft, hollow, slightly detuned)
+    const freqs = [659, 523];
+    freqs.forEach((f, i) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const o = this.ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(f * (i === 1 ? 0.985 : 1), now + i * 0.34);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1150;
+      bp.Q.value = 2.4;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + i * 0.34);
+      g.gain.linearRampToValueAtTime(0.11, now + i * 0.34 + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.34 + 0.48);
+      o.connect(bp).connect(g).connect(this.sfxGain);
+      o.start(now + i * 0.34);
+      o.stop(now + i * 0.34 + 0.5);
+    });
+    // Formant-modulated distorted voice cadence inside radio bandpass — CUT ABRUPTLY at 2.65s into silence!
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(920, now + 0.85);
+    bp.frequency.linearRampToValueAtTime(1480, now + 1.25);
+    bp.frequency.linearRampToValueAtTime(760, now + 1.72);
+    bp.frequency.linearRampToValueAtTime(1320, now + 2.25);
+    bp.Q.value = 4.6;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.0001, now + 0.82);
+    ng.gain.linearRampToValueAtTime(0.12, now + 0.92);
+    // Syllable amplitude modulation simulating broken PA announcement
+    ng.gain.setValueAtTime(0.04, now + 1.18);
+    ng.gain.linearRampToValueAtTime(0.13, now + 1.32);
+    ng.gain.setValueAtTime(0.03, now + 1.62);
+    ng.gain.linearRampToValueAtTime(0.11, now + 1.80);
+    ng.gain.linearRampToValueAtTime(0.09, now + 2.55);
+    // Unexplained abrupt mid-word cut!
+    ng.gain.linearRampToValueAtTime(0.0001, now + 2.64);
+    src.connect(bp).connect(ng).connect(this.sfxGain);
+    src.start(now + 0.8);
+    src.stop(now + 2.7);
+    this.emitDeadAirCue('emergency_pa', 'DISTORTED PA ANNOUNCEMENT', pos);
+  }
+
+  /** #6: Slow lowpass metallic hinge creak as a non-progression utility door eases ajar behind the player. */
+  public playPhantomDoorCreak(pos: { x: number; y: number; z: number }): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('phantomDoor', 3200)) return;
+    this.playBuffer('./audio/ambience/metal_creak.ogg', {
+      gain: 0.28,
+      rate: 0.44 + Math.random() * 0.08,
+      pos,
+      refDist: 3.0,
+      maxDist: 28,
+      filterHz: 1150,
+    });
+    this.emitDeadAirCue('phantom_door', 'DOOR CREAKING AJAR', pos);
+  }
+
+  /** #7: Muffled distant human vocal-formant distress + quiet wall thuds from inaccessible sealed rooms. */
+  public playDistantDistress(pos: { x: number; y: number; z: number }): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('distress', 4200)) return;
+    const now = this.ctx.currentTime;
+    // Heavily occluded vocal-formant moan/plea shape (strictly subtle, zero cheap scream spikes!)
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(215, now);
+    osc.frequency.exponentialRampToValueAtTime(168, now + 0.9);
+    osc.frequency.exponentialRampToValueAtTime(142, now + 1.85);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'bandpass';
+    lp.frequency.setValueAtTime(580, now);
+    lp.frequency.linearRampToValueAtTime(420, now + 1.8);
+    lp.Q.value = 3.2;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(0.085, now + 0.32);
+    g.gain.linearRampToValueAtTime(0.035, now + 1.05);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 2.0);
+    osc.connect(lp).connect(g).connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 2.05);
+    // Two muffled distant wall knocks right after
+    this.playBuffer('./audio/ambience/creepy_impact.ogg', {
+      gain: 0.20,
+      rate: 0.72,
+      pos,
+      refDist: 3.5,
+      maxDist: 32,
+      filterHz: 580,
+    });
+    this.emitDeadAirCue('distant_distress', 'DISTANT HUMAN DISTRESS', pos);
+  }
+
+  /** #9: Slow ragged low breath intake when an apparently dormant husk turns toward the player. */
+  public playDormantExhale(pos: { x: number; y: number; z: number }): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('dormantExhale', 3200)) return;
+    this.playBuffer('./audio/zombies/distant_groan.ogg', {
+      gain: 0.24,
+      rate: 0.56 + Math.random() * 0.08,
+      pos,
+      refDist: 2.5,
+      maxDist: 20,
+      filterHz: 1100,
+    });
+    this.emitDeadAirCue('dormant_exhale', 'RAGGED BREATHING', pos);
+  }
+
+  // --- NZ-009: OPERATION: DEAD AIR (original procedural spatial psychological audio) ---
+
+  private createScopedPanner(pos: { x: number; y: number; z: number }, refDist = 3.0, maxDist = 26): AudioNode | null {
+    if (!this.ctx || typeof this.ctx.createPanner !== 'function') return null;
+    const p = this.ctx.createPanner();
+    p.panningModel = 'HRTF';
+    p.distanceModel = 'inverse';
+    p.refDistance = refDist;
+    p.maxDistance = maxDist;
+    p.rolloffFactor = 1.25;
+    p.positionX.value = pos.x;
+    p.positionY.value = pos.y;
+    p.positionZ.value = pos.z;
+    return p;
+  }
+
+  /** Dry rhythmic scratching inside sealed bunker walls. */
+  public playWallScratch(pos: { x: number; y: number; z: number }): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('wallScratch', 2400)) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const scale = this.audioReducedIntensity ? 0.5 : 1.0;
+    const pan = this.createScopedPanner(pos, 2.5, 22);
+    for (let i = 0; i < 3; i++) {
+      const t0 = now + i * 0.28 + Math.random() * 0.06;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1650 + i * 240, t0);
+      bp.frequency.exponentialRampToValueAtTime(2800 + i * 180, t0 + 0.16);
+      bp.Q.value = 5.2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t0);
+      g.gain.linearRampToValueAtTime(0.22 * scale, t0 + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.19);
+      src.connect(bp).connect(g);
+      if (pan) g.connect(pan);
+      else g.connect(this.sfxGain);
+      src.start(t0, Math.random() * 0.8, 0.22);
+    }
+    if (pan) pan.connect(this.sfxGain);
+    this.emitDeadAirCue('wall_scratch', 'SCRATCHING INSIDE WALL', pos);
+  }
+
+  /** Low hollow metallic scraping & weight shifts beneath metal grating/flooring. */
+  public playUnderfloorMovement(pos: { x: number; y: number; z: number }): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('underfloor', 2600)) return;
+    const scale = this.audioReducedIntensity ? 0.5 : 1.0;
+    this.playBuffer('./audio/ambience/metal_creak.ogg', {
+      gain: 0.28 * scale,
+      rate: 0.52 + Math.random() * 0.12,
+      pos: { x: pos.x, y: -0.4, z: pos.z },
+      refDist: 3.0,
+      maxDist: 26,
+      filterHz: 740,
+      occluded: true,
+    });
+    this.playSubThump(38, 0.45, 0.2 * scale);
+    this.emitDeadAirCue('underfloor_movement', 'MOVEMENT BENEATH FLOOR', pos);
+  }
+
+  /** Heavy stretcher/desk dragged slowly across tile/concrete in a previously cleared room. */
+  public playFurnitureDrag(pos: { x: number; y: number; z: number }): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('furnDrag', 3200)) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const scale = this.audioReducedIntensity ? 0.5 : 1.0;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(290, now);
+    bp.frequency.linearRampToValueAtTime(440, now + 0.65);
+    bp.frequency.linearRampToValueAtTime(240, now + 1.3);
+    bp.Q.value = 3.8;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(0.16 * scale, now + 0.22);
+    g.gain.setValueAtTime(0.13 * scale, now + 0.92);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 1.38);
+    const pan = this.createScopedPanner(pos, 3.5, 28);
+    src.connect(bp).connect(g);
+    if (pan) {
+      g.connect(pan);
+      pan.connect(this.sfxGain);
+    } else {
+      g.connect(this.sfxGain);
+    }
+    src.start(now, 0.1, 1.45);
+    this.emitDeadAirCue('furniture_drag', 'FURNITURE DRAGGING', pos);
+  }
+
+  /** Uncommanded electrical relay snapping on, buzzing at 50 Hz, then snapping silent. */
+  public playIndependentRelay(pos: { x: number; y: number; z: number }): void {
+    if (!this.ctx || !this.sfxGain || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('indRelay', 3400)) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const scale = this.audioReducedIntensity ? 0.5 : 1.0;
+    const pan = this.createScopedPanner(pos, 3.0, 24);
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.value = 50;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 260;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0005, now);
+    g.gain.linearRampToValueAtTime(0.08 * scale, now + 0.04);
+    g.gain.setValueAtTime(0.07 * scale, now + 1.15);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 1.24);
+    osc.connect(lp).connect(g);
+    if (pan) {
+      g.connect(pan);
+      pan.connect(this.sfxGain);
+    } else {
+      g.connect(this.sfxGain);
+    }
+    osc.start(now);
+    osc.stop(now + 1.28);
+    this.playBuffer('./audio/foley/elec_box.ogg', { gain: 0.24 * scale, rate: 1.08, pos, refDist: 3.0, maxDist: 24, filterHz: 2400 });
+    this.emitDeadAirCue('independent_relay', 'EQUIPMENT ACTIVATING', pos);
+  }
+
+  /** Unique chilling Blind Stalker (`hound`) sensory clicking + predatory panting synchronized to distance. */
+  public playBlindStalkerHunt(pos: { x: number; y: number; z: number }, dist: number): void {
+    if (!this.ctx || !this.creatureGain || !this.noiseBuffer || this.tabHidden || this.isPaused) return;
+    if (!this.canPlay('stalkerHunt', dist < 6 ? 680 : 1200)) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const scale = (this.audioReducedIntensity ? 0.55 : 1.0) * (dist < 6 ? 1.15 : 0.85);
+    const pan = this.createScopedPanner(pos, 3.0, 26);
+    // Double mandibular click-rattle unique to Blind Stalkers
+    for (let i = 0; i < 2; i++) {
+      const t0 = now + i * 0.095;
+      const o = ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(520 - i * 90, t0);
+      o.frequency.exponentialRampToValueAtTime(140, t0 + 0.045);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0005, t0);
+      g.gain.linearRampToValueAtTime(0.14 * scale, t0 + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.055);
+      o.connect(g);
+      if (pan) g.connect(pan);
+      else g.connect(this.creatureGain);
+      o.start(t0);
+      o.stop(t0 + 0.06);
+    }
+    if (pan) pan.connect(this.creatureGain);
+    this.emitDeadAirCue('stalker_hunt', 'BLIND STALKER CLICKING', pos);
+  }
+
+  /** Positional creature locomotion footstep synchronized with stride timing. */
+  public playZombieLocomotionStep(
+    archetype: ZombieArchetype,
+    pos: { x: number; y: number; z: number },
+    surface: SurfaceType = 'concrete',
+    occluded = false
+  ): void {
+    if (!this.ctx || this.tabHidden || this.isPaused) return;
+    const vp = CREATURE_VOCAL_PROFILES[archetype] ?? CREATURE_VOCAL_PROFILES.walker;
+    if (!this.canPlay(`zStep_${archetype}`, Math.round(vp.stepIntervalSec * 720))) return;
+    const bank = SAMPLE_POOLS.footsteps[surface] ?? SAMPLE_POOLS.footsteps.concrete;
+    const url = this.pickUrl(`zs_${surface}`, bank.walk);
+    this.playBuffer(url, {
+      gain: vp.stepGain * (this.audioReducedIntensity ? 0.65 : 1.0),
+      rate: vp.pitchBase * (0.9 + Math.random() * 0.16),
+      pos,
+      refDist: 3.0,
+      maxDist: 18,
+      occluded,
+      isZombie: true,
+    });
+  }
+
+  public getDeadAirTelemetry(): {
+    activeZone: string;
+    activeZoneLabel: string;
+    activeVoices: number;
+    peakActiveVoices: number;
+    maxActiveVoices: number;
+    virtualizedVoices: number;
+    activeZombieVoices: number;
+    maxZombieVoices: number;
+    silenceDuck: number;
+    inActiveCombat: boolean;
+    powerOn: boolean;
+    audioReducedIntensity: boolean;
+    directionalCaptions: boolean;
+    creatureVolume: number;
+    ambienceGainValue: number;
+    resonanceGainValue: number;
+    recentLog: { t: number; cue: string; zone: string; dir: string; silenceDuck: number; voices: number }[];
+  } {
+    const profile = resolveZoneAcousticProfile(this.activeZoneId);
+    return {
+      activeZone: this.activeZoneId,
+      activeZoneLabel: profile.label,
+      activeVoices: this.activeVoices,
+      peakActiveVoices: this.peakActiveVoices,
+      maxActiveVoices: MAX_ACTIVE_VOICES,
+      virtualizedVoices: this.virtualizedVoices,
+      activeZombieVoices: this.activeZombieVoices,
+      maxZombieVoices: MAX_ZOMBIE_VOICES,
+      silenceDuck: Math.round(this.silenceDuck * 100) / 100,
+      inActiveCombat: this.inActiveCombat,
+      powerOn: this.powerOn,
+      audioReducedIntensity: this.audioReducedIntensity,
+      directionalCaptions: this.directionalCaptions,
+      creatureVolume: Math.round(this.creatureVol * 100) / 100,
+      ambienceGainValue: Math.round((this.ambienceGain?.gain.value ?? 0) * 1000) / 1000,
+      resonanceGainValue: Math.round((this.resonanceGain?.gain.value ?? 0) * 1000) / 1000,
+      recentLog: this.deadAirLog.slice(-20),
+    };
+  }
+
+  /** Plays an identical spatial probe source (used for open/closed door occlusion & volume scaling checks). */
+  public playSpatialProbe(pos: { x: number; y: number; z: number }, occluded: boolean, asZombie = true): boolean {
+    if (!this.ctx || this.disposed) return false;
+    const node = this.playBuffer('./audio/ambience/metal_creak.ogg', {
+      gain: 0.42,
+      rate: 1.0,
+      pos,
+      refDist: 3.0,
+      maxDist: 28,
+      occluded,
+      isZombie: asZombie,
+      bus: asZombie ? undefined : 'sfx',
+      duration: 0.85,
+    });
+    return node !== null;
+  }
+
+  /** Triggers N overlapping spatial sounds (mix of distant & near) to verify 34-voice cap, virtualization & release. */
+  public runVoiceStressBurst(count = 55): {
+    attempted: number;
+    started: number;
+    virtualizedDelta: number;
+    activeRightAfter: number;
+    activeZombieRightAfter: number;
+    peakVoices: number;
+    maxVoices: number;
+    maxZombieVoices: number;
+  } {
+    const virtBefore = this.virtualizedVoices;
+    let started = 0;
+    for (let i = 0; i < count; i++) {
+      const distant = i < 15;
+      const dist = distant ? 42 : 4.0;
+      const ang = (i / count) * Math.PI * 2;
+      const pos = {
+        x: this.listenerPos.x + Math.cos(ang) * dist,
+        y: 1.4,
+        z: this.listenerPos.z + Math.sin(ang) * dist,
+      };
+      const isZ = i >= 15 && i < 28;
+      const node = this.playBuffer('./audio/ambience/creepy_impact.ogg', {
+        gain: 0.12,
+        rate: 0.9 + (i % 5) * 0.05,
+        pos,
+        refDist: 3.0,
+        maxDist: 24,
+        isZombie: isZ,
+        duration: 0.55,
+      });
+      if (node) started++;
+    }
+    return {
+      attempted: count,
+      started,
+      virtualizedDelta: this.virtualizedVoices - virtBefore,
+      activeRightAfter: this.activeVoices,
+      activeZombieRightAfter: this.activeZombieVoices,
+      peakVoices: this.peakActiveVoices,
+      maxVoices: MAX_ACTIVE_VOICES,
+      maxZombieVoices: MAX_ZOMBIE_VOICES,
+    };
   }
 
   /** Staged 2.4s power restoration audio sequence (relay -> generator -> lights -> stabilize). */
@@ -990,6 +1669,119 @@ export class AudioEngine {
       src.start();
       this.ambientNodes.push(src);
     }
+    // 3D HRTF positional sewer water-drip ambience (reuses already-loaded water_drops.ogg — zero extra bytes!)
+    const dripBuf = this.buffers.get('./audio/ambience/water_drops.ogg');
+    if (dripBuf && !this.sewerDripGain) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = dripBuf;
+      src.loop = true;
+      const panner = this.ctx.createPanner();
+      panner.panningModel = 'HRTF';
+      panner.distanceModel = 'inverse';
+      panner.refDistance = 2.4;
+      panner.maxDistance = 22;
+      panner.rolloffFactor = 1.4;
+      panner.positionX.value = -27.0;
+      panner.positionY.value = 1.9;
+      panner.positionZ.value = -15.0;
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(gain).connect(panner).connect(this.ambienceGain);
+      src.start();
+      this.sewerDripGain = gain;
+      this.sewerDripPanner = panner;
+      this.ambientNodes.push(src);
+    }
+    // 3D HRTF positional sub-harmonic cryo-pod hum inside BIO-CONTAINMENT 04 (27, 1.8, -27)
+    if (!this.cryoHumGain) {
+      const oscA = this.ctx.createOscillator();
+      oscA.type = 'sawtooth';
+      oscA.frequency.value = 58.0;
+      const oscB = this.ctx.createOscillator();
+      oscB.type = 'triangle';
+      oscB.frequency.value = 87.3;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 210;
+      lp.Q.value = 2.2;
+      const panner = this.ctx.createPanner();
+      panner.panningModel = 'HRTF';
+      panner.distanceModel = 'inverse';
+      panner.refDistance = 2.2;
+      panner.maxDistance = 22;
+      panner.rolloffFactor = 1.45;
+      panner.positionX.value = 27.0;
+      panner.positionY.value = 1.8;
+      panner.positionZ.value = -27.0;
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      oscA.connect(lp);
+      oscB.connect(lp);
+      lp.connect(gain).connect(panner).connect(this.ambienceGain);
+      oscA.start();
+      oscB.start();
+      this.cryoHumGain = gain;
+      this.cryoHumPanner = panner;
+      this.ambientNodes.push(oscA, oscB);
+    }
+  }
+
+  /**
+   * Updates proximity-driven 3D spatial ambience loops inside the Underground Sewers
+   * and Bio-Containment 04 without allocating audio nodes or creating per-frame churn.
+   */
+  public updateExpansionAmbience(px: number, pz: number, powerOn: boolean, blackout: number): void {
+    // Track nearest wet sewer drain node (Cistern, West T-Junction, North Sump)
+    const anchors: [number, number][] = [
+      [-27.0, -15.0],
+      [-27.0, -19.0],
+      [-11.0, -35.0],
+      [-21.0, -31.0],
+    ];
+    let nearestX = -27.0;
+    let nearestZ = -15.0;
+    let minD2 = Infinity;
+    for (const [ax, az] of anchors) {
+      const dx = px - ax;
+      const dz = pz - az;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < minD2) {
+        minD2 = d2;
+        nearestX = ax;
+        nearestZ = az;
+      }
+    }
+    const dripDist = Math.sqrt(minD2);
+    const dripTarget = dripDist < 16 ? Math.max(0, 1 - dripDist / 16) * 0.34 : 0;
+
+    const cdx = px - 27.0;
+    const cdz = pz - -27.0;
+    const cryoDist = Math.hypot(cdx, cdz);
+    const powerMult = blackout > 0.2 ? 0.22 : powerOn ? 1.0 : 0.42;
+    const cryoTarget = cryoDist < 15 ? Math.max(0, 1 - cryoDist / 15) * 0.14 * powerMult : 0;
+
+    this.lastSewerDripLevel = Math.round(dripTarget * 1000) / 1000;
+    this.lastCryoHumLevel = Math.round(cryoTarget * 1000) / 1000;
+
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.sewerDripPanner && this.sewerDripGain) {
+      this.sewerDripPanner.positionX.setTargetAtTime(nearestX, now, 0.25);
+      this.sewerDripPanner.positionZ.setTargetAtTime(nearestZ, now, 0.25);
+      this.sewerDripGain.gain.setTargetAtTime(dripTarget, now, 0.35);
+    }
+    if (this.cryoHumPanner && this.cryoHumGain) {
+      this.cryoHumGain.gain.setTargetAtTime(cryoTarget, now, 0.35);
+    }
+  }
+
+  public getExpansionAmbienceState() {
+    return {
+      sewerDripLevel: this.lastSewerDripLevel,
+      cryoHumLevel: this.lastCryoHumLevel,
+      hasSewerNode: this.sewerDripGain !== null,
+      hasCryoNode: this.cryoHumGain !== null,
+    };
   }
 
   // ==================== PLAYER MOVEMENT & FOLEY ====================
@@ -1091,14 +1883,30 @@ export class AudioEngine {
     const rateJitter = 1 + (Math.random() * 2 - 1) * p.pitchJitter;
     const primaryUrl = this.pickUrl(`fire_${weaponId}`, p.fireSamples);
 
-    // Distance/environment brightness (indoor bunker slightly tighter, outdoor courtyard wider air!)
-    const filterHz = this.isIndoor ? p.nearFilterHz : Math.min(16000, p.nearFilterHz * 1.15);
+    // Distance/environment brightness & dynamic range ceiling (indoor bunker tighter + concrete slapback, outdoor open air!)
+    const indoor = this.isIndoor;
+    const filterHz = indoor ? Math.min(9200, p.nearFilterHz * 0.92) : Math.min(16500, p.nearFilterHz * 1.18);
+    const safeGain = Math.min(0.76, p.fireGain * (upgraded ? 1.05 : 1.0));
 
     const played = this.playBuffer(primaryUrl, {
-      gain: p.fireGain * (upgraded ? 1.08 : 1.0),
+      gain: safeGain,
       rate: rateJitter * (upgraded ? 1.04 : 1.0),
       filterHz,
     });
+
+    // Subtle acoustic slapback reflection indoors vs distant open-air boom outdoors
+    window.setTimeout(() => {
+      if (this.disposed || this.isPaused || !this.ctx || !this.sfxGain) return;
+      if (indoor) {
+        this.playBuffer(primaryUrl, {
+          gain: safeGain * 0.11,
+          rate: rateJitter * 0.94,
+          filterHz: 2500,
+        });
+      } else {
+        this.playNoiseBurst(0.22, 680, safeGain * 0.07);
+      }
+    }, indoor ? 58 : 115);
 
     if (p.layerSample) {
       this.playBuffer(p.layerSample, {
@@ -1197,8 +2005,10 @@ export class AudioEngine {
       });
     } else if (surface === 'wood') {
       this.playBuffer('./audio/impacts/wood_break.ogg', { gain: 0.18, rate: 1.25 + Math.random() * 0.25, pos, refDist: 4, maxDist: 28 });
+    } else if (surface === 'dirt') {
+      this.playBuffer('./audio/foley/land_dirt.ogg', { gain: 0.16, rate: 1.18 + Math.random() * 0.2, filterHz: 2200, pos, refDist: 4, maxDist: 24 });
     } else {
-      this.playBuffer('./audio/impacts/shell_concrete_1.ogg', { gain: 0.16, rate: 0.72 + Math.random() * 0.2, pos, refDist: 4, maxDist: 26 });
+      this.playBuffer('./audio/impacts/shell_concrete_1.ogg', { gain: 0.17, rate: 0.72 + Math.random() * 0.2, filterHz: 4200, pos, refDist: 4, maxDist: 26 });
     }
   }
 
@@ -1235,7 +2045,7 @@ export class AudioEngine {
     const farHz = Math.max(650, 14000 - distance * 280);
     if (
       !this.playBuffer('./audio/impacts/explosion.ogg', {
-        gain: 0.92 * atten,
+        gain: 0.78 * atten,
         rate: 0.88 + Math.random() * 0.16,
         filterHz: farHz,
         pos,
@@ -1243,13 +2053,21 @@ export class AudioEngine {
         maxDist: 75,
       })
     ) {
-      this.playNoiseBurst(0.85, 620, 0.55 * atten);
+      this.playNoiseBurst(0.85, 620, 0.48 * atten);
     }
-    this.playBuffer('./audio/impacts/flashbang_boom.ogg', { gain: 0.34 * atten, rate: 0.72, filterHz: farHz * 0.7 });
-    this.playSubThump(48, 0.52, 0.56 * atten);
+    this.playBuffer('./audio/impacts/flashbang_boom.ogg', { gain: 0.28 * atten, rate: 0.72, filterHz: farHz * 0.7 });
+    this.playSubThump(48, 0.52, 0.42 * atten);
   }
 
   // ==================== ZOMBIE ARCHETYPE 3D AUDIO ====================
+
+  private logCreatureAudio(kind: string, archetype: ZombieArchetype, pos: { x: number; y: number; z: number } | undefined, rate: number, gain: number): void {
+    if (typeof window === 'undefined' || !/^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) return;
+    const w = window as unknown as { __NZ_AUDIO_LOG__?: { t: number; kind: string; archetype: string; rate: number; gain: number; pos?: { x: number; y: number; z: number } }[] };
+    if (!w.__NZ_AUDIO_LOG__) w.__NZ_AUDIO_LOG__ = [];
+    if (w.__NZ_AUDIO_LOG__.length > 120) w.__NZ_AUDIO_LOG__.shift();
+    w.__NZ_AUDIO_LOG__.push({ t: Math.round(performance.now()), kind, archetype, rate: Math.round(rate * 100) / 100, gain: Math.round(gain * 100) / 100, pos });
+  }
 
   public playZombieGroan(
     distance: number,
@@ -1260,18 +2078,24 @@ export class AudioEngine {
     occluded = false
   ): void {
     if (!this.ctx || !this.sfxGain) return;
-    if (!this.canPlay(`zGroan_${archetype}`, isHound ? 450 : 650)) return;
+    const vp = CREATURE_VOCAL_PROFILES[archetype] ?? CREATURE_VOCAL_PROFILES.walker;
+    if (!this.canPlay(`zGroan_${archetype}`, vp.groanCooldownMs)) return;
     if (distance > 30) return;
 
     const bank = SAMPLE_POOLS.zombie[archetype] ?? SAMPLE_POOLS.zombie.walker;
     const url = distance > 14 && archetype === 'walker' ? './audio/zombies/distant_groan.ogg' : this.pickUrl(`z_${archetype}_g`, bank.groan);
-    const rateBase = archetype === 'brute' ? 0.76 : archetype === 'bloated' ? 0.86 : archetype === 'runner' ? 1.12 : 1.0;
+    const rateBase = vp.pitchBase;
+    // Close-range vocal detail boost & organic pitch variation
+    const closeBoost = distance < vp.closePresenceDist ? 1.24 : distance > 18 ? 0.78 : 1.0;
+    const g = (archetype === 'brute' ? 0.42 : archetype === 'hound' ? 0.36 : 0.28) * closeBoost;
+    const r = rateBase + (Math.random() - 0.5) * vp.pitchSpread;
+    this.logCreatureAudio('groan', archetype, pos, r, g);
     this.playBuffer(url, {
-      gain: archetype === 'brute' ? 0.42 : archetype === 'hound' ? 0.36 : 0.28,
-      rate: rateBase + (Math.random() - 0.5) * 0.12,
+      gain: g,
+      rate: r,
       pos,
-      refDist: 5,
-      maxDist: 30,
+      refDist: isHound ? 5.5 : 5,
+      maxDist: 32,
       occluded,
       isZombie: true,
     });
@@ -1280,9 +2104,12 @@ export class AudioEngine {
   public playZombieHurt(archetype: ZombieArchetype, pos: { x: number; y: number; z: number }, occluded = false): void {
     if (!this.canPlay(`zHurt_${archetype}`, 220)) return;
     const bank = SAMPLE_POOLS.zombie[archetype] ?? SAMPLE_POOLS.zombie.walker;
+    const r = (archetype === 'brute' ? 0.78 : 1.0) + (Math.random() - 0.5) * 0.14;
+    const g = archetype === 'brute' ? 0.38 : 0.26;
+    this.logCreatureAudio('hurt', archetype, pos, r, g);
     this.playBuffer(this.pickUrl(`z_${archetype}_h`, bank.hurt), {
-      gain: archetype === 'brute' ? 0.38 : 0.26,
-      rate: (archetype === 'brute' ? 0.78 : 1.0) + (Math.random() - 0.5) * 0.14,
+      gain: g,
+      rate: r,
       pos,
       refDist: 4.5,
       maxDist: 26,
@@ -1295,9 +2122,12 @@ export class AudioEngine {
     const isHound = archetype === 'hound';
     if (!this.canPlay(`zDeath_${archetype}`, isHound ? 220 : 140)) return;
     const bank = SAMPLE_POOLS.zombie[archetype] ?? SAMPLE_POOLS.zombie.walker;
+    const r = (archetype === 'brute' ? 0.78 : isHound ? 0.98 : 1.0) + (Math.random() - 0.5) * 0.12;
+    const g = archetype === 'brute' ? 0.48 : isHound ? 0.44 : 0.34;
+    this.logCreatureAudio('death', archetype, pos, r, g);
     this.playBuffer(this.pickUrl(`z_${archetype}_d`, bank.death), {
-      gain: archetype === 'brute' ? 0.48 : isHound ? 0.44 : 0.34,
-      rate: (archetype === 'brute' ? 0.78 : isHound ? 0.98 : 1.0) + (Math.random() - 0.5) * 0.12,
+      gain: g,
+      rate: r,
       pos,
       refDist: isHound ? 5.5 : 5,
       maxDist: isHound ? 32 : 28,
@@ -1317,14 +2147,18 @@ export class AudioEngine {
   }
 
   public playZombieAttack(archetype: ZombieArchetype, pos: { x: number; y: number; z: number }): void {
-    if (!this.canPlay('zAtk', 260)) return;
+    if (!this.canPlay(`zAtk_${archetype}`, archetype === 'hound' ? 210 : 260)) return;
     const bank = SAMPLE_POOLS.zombie[archetype] ?? SAMPLE_POOLS.zombie.walker;
+    const rate = archetype === 'brute' ? 0.72 : archetype === 'hound' ? 0.86 : archetype === 'crawler' ? 0.94 : 1.12;
+    const r = rate + (Math.random() - 0.5) * 0.14;
+    const g = archetype === 'hound' ? 0.45 : archetype === 'brute' ? 0.44 : 0.39;
+    this.logCreatureAudio('attack', archetype, pos, r, g);
     this.playBuffer(this.pickUrl(`z_${archetype}_a`, bank.hurt), {
-      gain: 0.4,
-      rate: (archetype === 'brute' ? 0.76 : 1.08) + (Math.random() - 0.5) * 0.1,
+      gain: g,
+      rate: r,
       pos,
-      refDist: 3.5,
-      maxDist: 18,
+      refDist: 3.8,
+      maxDist: 20,
       isZombie: true,
     });
   }
@@ -1497,6 +2331,10 @@ export class AudioEngine {
       }
     }
     this.ambientNodes = [];
+    this.sewerDripGain = null;
+    this.sewerDripPanner = null;
+    this.cryoHumGain = null;
+    this.cryoHumPanner = null;
     this.proceduralDrone?.dispose();
     this.proceduralDrone = null;
     this.resonancePool = [];

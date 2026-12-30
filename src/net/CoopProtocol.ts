@@ -28,8 +28,9 @@ export type CoopMessage =
       windowBoards: Record<string, number>;
       activeZombies: ZombieNetState[];
       started: boolean;
+      slot?: number;
     }
-  | { type: 'start'; mapId: MapId; difficulty: DifficultyId }
+  | { type: 'start'; mapId: MapId; difficulty: DifficultyId; spawnSlots?: Record<string, number> }
   | {
       type: 'pose';
       id: string;
@@ -118,6 +119,26 @@ export function round2(v: number): number {
   return Math.round(v * 100) / 100;
 }
 
+export const SQUAD_SPAWN_OFFSETS: readonly { dx: number; dz: number }[] = [
+  { dx: 0, dz: 0 },      // Slot 0: Host
+  { dx: -1.7, dz: 0.7 }, // Slot 1: Teammate West-South
+  { dx: 1.7, dz: 0.7 },  // Slot 2: Teammate East-South
+  { dx: 0, dz: 1.6 },    // Slot 3: Teammate Center-South
+];
+
+/** Deterministic non-overlapping spawn offset for squad slots 0..3 inside Bay 04. */
+export function getSquadSpawnOffset(slotIndex: number): { dx: number; dz: number } {
+  const safe = Math.max(0, Math.min(SQUAD_SPAWN_OFFSETS.length - 1, Math.floor(slotIndex)));
+  return SQUAD_SPAWN_OFFSETS[safe];
+}
+
+/** Distance below which a teammate avatar hides so it never clips inside the local FPS camera. */
+export const TEAMMATE_CAMERA_CLIP_DIST = 0.85;
+
+export function shouldShowRemoteAvatar(state: PlayerLifeState, distToCamera: number): boolean {
+  return state !== 'dead' && distToCamera >= TEAMMATE_CAMERA_CLIP_DIST;
+}
+
 function isFin(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
 }
@@ -177,7 +198,7 @@ export function parseCoopMessage(raw: unknown): CoopMessage | null {
           windowBoards[k] = Math.max(0, Math.min(4, Math.floor(v)));
         }
       }
-      return {
+      const msg: CoopMessage = {
         type: 'welcome',
         mapId: m.mapId as MapId,
         difficulty: m.difficulty as DifficultyId,
@@ -189,10 +210,20 @@ export function parseCoopMessage(raw: unknown): CoopMessage | null {
         activeZombies,
         started: m.started,
       };
+      if (isFin(m.slot) && m.slot >= 1 && m.slot <= 3) msg.slot = Math.floor(m.slot);
+      return msg;
     }
     case 'start': {
       if (!isStr(m.mapId) || !MAP_IDS.has(m.mapId) || !isStr(m.difficulty) || !DIFF_IDS.has(m.difficulty)) return null;
-      return { type: 'start', mapId: m.mapId as MapId, difficulty: m.difficulty as DifficultyId };
+      const msg: CoopMessage = { type: 'start', mapId: m.mapId as MapId, difficulty: m.difficulty as DifficultyId };
+      if (m.spawnSlots && typeof m.spawnSlots === 'object' && !Array.isArray(m.spawnSlots)) {
+        const clean: Record<string, number> = {};
+        for (const [k, v] of Object.entries(m.spawnSlots as Record<string, unknown>)) {
+          if (isStr(k, 48) && isFin(v) && v >= 1 && v <= 3) clean[k] = Math.floor(v);
+        }
+        if (Object.keys(clean).length > 0) msg.spawnSlots = clean;
+      }
+      return msg;
     }
     case 'pose': {
       if (

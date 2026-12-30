@@ -16,7 +16,16 @@ export type DreadEventKind =
   | 'hatch_rattle'
   | 'partition_breath'
   | 'rail_release'
-  | 'return_signal';
+  | 'return_signal'
+  // NZ-006: THE WATCHING FACILITY (7 new contextual psychological encounters)
+  | 'mimic_footsteps'
+  | 'emergency_announcement'
+  | 'object_displacement'
+  | 'phantom_door'
+  | 'distant_distress'
+  | 'retreating_silhouette'
+  | 'dormant_alert'
+  | 'stalker_trail';
 
 export interface DreadEventSpec {
   id: DreadEventKind;
@@ -28,12 +37,16 @@ export interface DreadEventSpec {
   zones: readonly string[];
   requiresPowerOff?: boolean;
   requiresSealedDoor?: boolean;
+  /** True when the encounter relies on leaving & returning to a zone */
+  requiresRoomRevisit?: boolean;
+  /** True when the encounter requires player motion to trigger mimic footsteps */
+  requiresMovement?: boolean;
   description: string;
 }
 
 /**
- * Full 12-entry contextual horror event registry (original 2 atmospheric events +
- * all 10 Project Dreadnought psychological horror events).
+ * Full 26-entry contextual horror event registry (original 18 Dreadnought/Nightmare events +
+ * 8 NZ-006 Watching Facility psychological encounters; zero duplicates).
  */
 export const DREAD_EVENT_REGISTRY: readonly DreadEventSpec[] = [
   {
@@ -56,21 +69,21 @@ export const DREAD_EVENT_REGISTRY: readonly DreadEventSpec[] = [
   },
   {
     id: 'window_apparition',
-    minDurationSec: 4.0,
-    maxDurationSec: 6.4,
-    cooldownSec: 30,
-    minTension: 0.22,
+    minDurationSec: 4.5,
+    maxDurationSec: 7.2,
+    cooldownSec: 28,
+    minTension: 0.16,
     zones: ['bay', 'ward', 'admin', 'yard', 'boxcar'],
-    description: 'Isolated-material rigged human apparition behind wired glass or open boxcar doorway.',
+    description: 'Observation-window figure that vanishes the instant the player looks away after seeing it.',
   },
   {
     id: 'freight_movement',
-    minDurationSec: 3.4,
-    maxDurationSec: 4.8,
-    cooldownSec: 28,
-    minTension: 0.18,
-    zones: ['yard', 'boxcar', 'tunnel', 'chamber'],
-    description: 'Heavy freight carriage suspension groan and subtle structural shudder.',
+    minDurationSec: 3.6,
+    maxDurationSec: 5.0,
+    cooldownSec: 26,
+    minTension: 0.14,
+    zones: ['yard', 'boxcar', 'tunnel', 'chamber', 'bay'],
+    description: 'Heavy movement, interior pounding impacts & suspension shudder inside sealed railway carriages.',
   },
   {
     id: 'interrupted_footsteps',
@@ -150,7 +163,7 @@ export const DREAD_EVENT_REGISTRY: readonly DreadEventSpec[] = [
     minDurationSec: 3.6,
     maxDurationSec: 5.8,
     cooldownSec: 44,
-    minTension: 0.28,
+    minTension: 0.24,
     zones: [],
     description: 'Ventilation and machinery hum abruptly die away, leaving a distant metallic reply.',
   },
@@ -198,6 +211,81 @@ export const DREAD_EVENT_REGISTRY: readonly DreadEventSpec[] = [
     minTension: 0.26,
     zones: ['ward', 'admin', 'boxcar'],
     description: 'A dead dispatch channel crackles briefly with a distorted answering tone.',
+  },
+  // --- NZ-006: THE WATCHING FACILITY ---
+  {
+    id: 'mimic_footsteps',
+    minDurationSec: 4.2,
+    maxDurationSec: 6.2,
+    cooldownSec: 28,
+    minTension: 0.12,
+    zones: [],
+    requiresMovement: true,
+    description: 'Delayed echo footsteps imitating player movement, then continuing 2-3 extra steps after stopping.',
+  },
+  {
+    id: 'emergency_announcement',
+    minDurationSec: 5.2,
+    maxDurationSec: 6.8,
+    cooldownSec: 46,
+    minTension: 0.18,
+    zones: ['bay', 'ward', 'admin', 'power', 'yard'],
+    description: 'Distorted PA evacuation chime & garbled radio cadence cut abruptly mid-word into unexplained silence.',
+  },
+  {
+    id: 'object_displacement',
+    minDurationSec: 1.5,
+    maxDurationSec: 2.5,
+    cooldownSec: 32,
+    minTension: 0.1,
+    zones: ['bay', 'ward', 'admin', 'power'],
+    requiresRoomRevisit: true,
+    description: 'Grounded facility props physically shift/rotate between room visits (never while watched).',
+  },
+  {
+    id: 'phantom_door',
+    minDurationSec: 4.8,
+    maxDurationSec: 6.5,
+    cooldownSec: 38,
+    minTension: 0.15,
+    zones: ['bay', 'ward', 'admin', 'power', 'yard'],
+    description: 'A nearby non-progression utility door behind the player slowly creaks ajar outside camera frustum.',
+  },
+  {
+    id: 'distant_distress',
+    minDurationSec: 4.0,
+    maxDurationSec: 5.6,
+    cooldownSec: 44,
+    minTension: 0.18,
+    zones: ['bay', 'ward', 'admin', 'power', 'yard', 'boxcar'],
+    description: 'Muffled distant human distress and desperate knocking originating from inaccessible sealed rooms.',
+  },
+  {
+    id: 'retreating_silhouette',
+    minDurationSec: 5.0,
+    maxDurationSec: 7.5,
+    cooldownSec: 34,
+    minTension: 0.16,
+    zones: ['bay', 'ward', 'admin', 'yard', 'tunnel'],
+    description: 'Peripheral human silhouette that retreats backward into darkness when illuminated by flashlight.',
+  },
+  {
+    id: 'dormant_alert',
+    minDurationSec: 4.6,
+    maxDurationSec: 6.6,
+    cooldownSec: 36,
+    minTension: 0.14,
+    zones: ['bay', 'ward', 'power'],
+    description: 'Apparently dormant infected husk slumps motionless until approached, then lifts its head toward the player.',
+  },
+  {
+    id: 'stalker_trail',
+    minDurationSec: 2.0,
+    maxDurationSec: 3.0,
+    cooldownSec: 30,
+    minTension: 0.1,
+    zones: [],
+    description: 'Fresh wet bloody bootprints and drag marks appear along the path the player just exited.',
   },
 ];
 

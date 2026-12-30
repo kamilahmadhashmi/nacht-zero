@@ -2,6 +2,21 @@ import * as THREE from 'three';
 import { assetLibrary } from './AssetLibrary';
 import type { MapId, ZombieArchetype } from './types';
 
+export type ThrottledSkeleton = THREE.Skeleton & {
+  __nzThrottled?: boolean;
+  __nzDirty?: boolean;
+  __nzUploadedOnce?: boolean;
+};
+
+/** Marks deduplicated SkinnedMesh skeletons on a rig dirty so the next visible render uploads fresh bone matrices. */
+export function markRigSkeletonsDirty(rig: Pick<ZombieRig, 'skinnedSkeletons'> | null | undefined): void {
+  const skels = rig?.skinnedSkeletons;
+  if (!skels) return;
+  for (let i = 0; i < skels.length; i++) {
+    skels[i].__nzDirty = true;
+  }
+}
+
 export interface ZombieRig {
   root: THREE.Group;
   body: THREE.Group;
@@ -15,6 +30,9 @@ export interface ZombieRig {
   headRadius: number;
   bodyMaxY: number;
   bodyMaterials: THREE.MeshStandardMaterial[];
+  sharedSwaps?: { mesh: THREE.Mesh; base: THREE.MeshStandardMaterial; flash: THREE.MeshStandardMaterial }[];
+  ownsMaterials?: boolean;
+  isFlashing?: boolean;
   isGlb: boolean;
   jawBone?: THREE.Object3D | null;
   jawBaseX?: number;
@@ -27,6 +45,18 @@ export interface ZombieRig {
     leftArm: THREE.Object3D | null;
     rightArm: THREE.Object3D | null;
   };
+  animBones?: {
+    head: THREE.Object3D | null;
+    neck: THREE.Object3D | null;
+    spine: THREE.Object3D | null;
+    spine2: THREE.Object3D | null;
+    leftShoulder: THREE.Object3D | null;
+    rightShoulder: THREE.Object3D | null;
+    leftHand: THREE.Object3D | null;
+    rightHand: THREE.Object3D | null;
+  };
+  deathVariant?: 0 | 1 | 2 | 3;
+  skinnedSkeletons?: ThrottledSkeleton[];
   mixer?: THREE.AnimationMixer;
   actions?: Record<string, THREE.AnimationAction>;
   currentActionName?: string;
@@ -105,6 +135,26 @@ export function sampleVaultPose(tRaw: number, archetype: ZombieArchetype): Vault
 
 export type ZombieAnimState = 'walk' | 'run' | 'attack' | 'bite' | 'scream' | 'hit' | 'death' | 'crawl' | 'idle';
 
+/** Switches a zombie rig between normal and hit-flash states with zero per-zombie material cloning. */
+export function setRigHitFlash(rig: ZombieRig, flashing: boolean, isCrawler: boolean): void {
+  if (rig.sharedSwaps && rig.sharedSwaps.length > 0) {
+    if (Boolean(rig.isFlashing) === flashing) return;
+    rig.isFlashing = flashing;
+    for (let i = 0; i < rig.sharedSwaps.length; i++) {
+      const s = rig.sharedSwaps[i];
+      s.mesh.material = flashing ? s.flash : s.base;
+    }
+    return;
+  }
+  const emHex = flashing ? 0x6b1414 : isCrawler ? 0x284b0f : 0x000000;
+  const emInt = flashing ? 0.9 : isCrawler ? 0.55 : 0;
+  for (let i = 0; i < rig.bodyMaterials.length; i++) {
+    const m = rig.bodyMaterials[i];
+    m.emissive.setHex(emHex);
+    m.emissiveIntensity = emInt;
+  }
+}
+
 export function playZombieAnim(rig: ZombieRig, desired: ZombieAnimState): void {
   if (!rig.actions || !rig.mixer || rig.currentActionName === desired) return;
   const action = rig.actions[desired] ?? rig.actions.walk ?? rig.actions.idle;
@@ -154,12 +204,12 @@ const sharedGeo = {
 
 let zombieSpawnSeq = 0;
 
-export function createZombieRig(archetype: ZombieArchetype, mapId: MapId = 'depot'): ZombieRig {
+export function createZombieRig(archetype: ZombieArchetype, mapId: MapId = 'depot', overrideKey?: string): ZombieRig {
   zombieSpawnSeq++;
 
   // Prefer REAL gritty horror rigged & animated vinish.dev CC BY 4.0 `.glb` zombies & corrupted hound!
   if (assetLibrary.ready) {
-    const glb = assetLibrary.cloneZombie(archetype, zombieSpawnSeq, mapId);
+    const glb = assetLibrary.cloneZombie(archetype, zombieSpawnSeq, mapId, overrideKey);
     if (glb) {
       const mixer = new THREE.AnimationMixer(glb.root);
       const actions: Record<string, THREE.AnimationAction> = {};
@@ -198,6 +248,13 @@ export function createZombieRig(archetype: ZombieArchetype, mapId: MapId = 'depo
       const isBloated = archetype === 'bloated';
 
       const dummy = new THREE.Object3D();
+      const skelSet = new Set<ThrottledSkeleton>();
+      glb.root.traverse((o) => {
+        if (o instanceof THREE.SkinnedMesh && o.skeleton) {
+          skelSet.add(o.skeleton as ThrottledSkeleton);
+        }
+      });
+      const skinnedSkeletons = Array.from(skelSet);
       const rig: ZombieRig = {
         root: glb.root,
         body: glb.root,
@@ -211,10 +268,16 @@ export function createZombieRig(archetype: ZombieArchetype, mapId: MapId = 'depo
         headRadius: isBrute ? 0.34 : isHound ? 0.26 : 0.27,
         bodyMaxY: glb.height,
         bodyMaterials: glb.materials,
+        sharedSwaps: glb.sharedSwaps,
+        ownsMaterials: glb.ownsMaterials ?? true,
+        isFlashing: false,
         isGlb: true,
         jawBone: glb.jawBone,
         jawBaseX: glb.jawBone ? glb.jawBone.rotation.x : 0,
         vaultBones: glb.vaultBones,
+        animBones: glb.animBones,
+        deathVariant: (zombieSpawnSeq % 4) as 0 | 1 | 2 | 3,
+        skinnedSkeletons,
         mixer,
         actions,
       };

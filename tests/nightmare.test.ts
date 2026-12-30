@@ -42,10 +42,14 @@ describe('Project Nightmare entities & horror mechanics', () => {
     expect(computeCrawlerClingOffset(8.0, 1.0, 1, false)).toBe(0);
   });
 
-  it('expands DREAD_EVENT_REGISTRY to 18 valid psychological horror events', () => {
-    expect(DREAD_EVENT_REGISTRY.length).toBe(18);
+  it('expands DREAD_EVENT_REGISTRY to 26 valid psychological horror events (NZ-006)', () => {
+    expect(DREAD_EVENT_REGISTRY.length).toBe(26);
     const ids = DREAD_EVENT_REGISTRY.map((e) => e.id);
-    for (const req of ['dead_silence', 'walking_knocks', 'hatch_rattle', 'partition_breath', 'rail_release', 'return_signal']) {
+    for (const req of [
+      'dead_silence', 'walking_knocks', 'hatch_rattle', 'partition_breath', 'rail_release', 'return_signal',
+      'mimic_footsteps', 'emergency_announcement', 'object_displacement', 'phantom_door',
+      'distant_distress', 'retreating_silhouette', 'dormant_alert', 'stalker_trail',
+    ]) {
       expect(ids).toContain(req);
     }
     for (const spec of DREAD_EVENT_REGISTRY) {

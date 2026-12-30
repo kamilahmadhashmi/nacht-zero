@@ -92,4 +92,14 @@ describe('Seamless Map Expansion (Sewers + Bio-Containment)', () => {
     expect(resolveSurfaceAt(ASHEN_DEPOT, -9, -15)).toEqual({ surface: 'dirt', isIndoor: false });
     expect(resolveSurfaceAt(ASHEN_DEPOT, 0, 2)).toEqual({ surface: 'concrete', isIndoor: true });
   });
+
+  it('keeps expansion horror apparition anchor points inside valid reachable rooms', () => {
+    const pf = makePathfinder();
+    pf.updateGoal(0, 6.2, true);
+    // Cistern Basin & Bio-Containment 04 behind cryo pod
+    expect(pf.getDistanceAt(-27.0, -14.2)).toBeGreaterThanOrEqual(0);
+    expect(pf.getDistanceAt(27.0, -30.5)).toBeGreaterThanOrEqual(0);
+    expect(resolveSurfaceAt(ASHEN_DEPOT, -27.0, -14.2).isIndoor).toBe(true);
+    expect(resolveSurfaceAt(ASHEN_DEPOT, 27.0, -30.5).isIndoor).toBe(true);
+  });
 });

@@ -3,6 +3,8 @@ import {
   BlendFunction,
   BloomEffect,
   ChromaticAberrationEffect,
+  Effect,
+  EffectAttribute,
   EffectComposer,
   EffectPass,
   GlitchEffect,
@@ -118,6 +120,57 @@ class SanitizeHdrPass extends Pass {
 }
 
 /**
+ * Zero-extra-pass merged `postprocessing` Effect carrying the exact same HDR NaN/Inf clamp
+ * and Silent Hill 2 / RE2 Remake desaturated steel-shadow horror grade on `medium` tier.
+ * Eliminates the standalone full-screen HalfFloatType `SanitizeHdrPass` read+write every frame!
+ */
+class HorrorGradeEffect extends Effect {
+  constructor() {
+    super(
+      'HorrorGradeEffect',
+      /* glsl */ `
+        uniform float uDread;
+        uniform float uBlackout;
+        uniform float uStyleModern;
+        void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+          vec3 rgb = inputColor.rgb;
+          if (!(rgb.r >= 0.0 && rgb.r <= 64.0)) rgb.r = 0.0;
+          if (!(rgb.g >= 0.0 && rgb.g <= 64.0)) rgb.g = 0.0;
+          if (!(rgb.b >= 0.0 && rgb.b <= 64.0)) rgb.b = 0.0;
+          rgb = min(rgb, vec3(12.0));
+          if (uStyleModern > 0.5) {
+            float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+            float chroma = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
+            float redGuard = smoothstep(0.08, 0.35, rgb.r - max(rgb.g, rgb.b));
+            float desatAmt = (0.18 + uDread * 0.16) * (1.0 - redGuard * 0.65) * (1.0 - smoothstep(0.3, 1.4, chroma) * 0.35);
+            rgb = mix(rgb, vec3(luma), clamp(desatAmt, 0.0, 0.42));
+            float shMask = 1.0 - smoothstep(0.01, 0.24, luma);
+            vec3 shTint = mix(vec3(0.86, 0.96, 1.08), vec3(1.06, 0.84, 0.86), clamp(uBlackout * 0.8 + uDread * 0.25, 0.0, 1.0));
+            rgb *= mix(vec3(1.0), shTint, shMask * (0.48 + uDread * 0.2));
+            rgb = max(vec3(0.0), rgb * (1.0 - shMask * (0.08 + uDread * 0.08)));
+          }
+          outputColor = vec4(rgb, clamp(inputColor.a, 0.0, 1.0));
+        }
+      `,
+      {
+        attributes: EffectAttribute.NONE,
+        uniforms: new Map<string, THREE.Uniform<number>>([
+          ['uDread', new THREE.Uniform(0)],
+          ['uBlackout', new THREE.Uniform(0)],
+          ['uStyleModern', new THREE.Uniform(1)],
+        ]),
+      }
+    );
+  }
+
+  public setGrade(dread: number, blackout: number, isModern: boolean): void {
+    this.uniforms.get('uDread')!.value = dread;
+    this.uniforms.get('uBlackout')!.value = blackout;
+    this.uniforms.get('uStyleModern')!.value = isModern ? 1.0 : 0.0;
+  }
+}
+
+/**
  * Merged WebGL2 post-processing pipeline built on `pmndrs/postprocessing`:
  * - Procedural PMREM bunker environment lighting for realistic gun/metal speculars
  * - Temporally stable screen-space ambient occlusion via `N8AOPostPass` (High)
@@ -140,6 +193,7 @@ export class RenderPipeline {
   private mainEffectPass: EffectPass | null = null;
   private glitchPass: EffectPass | null = null;
   private sanitizePass: SanitizeHdrPass | null = null;
+  private horrorGradeEffect: HorrorGradeEffect | null = null;
   private readonly chromaOffset = new THREE.Vector2(0, 0);
   private envRT: THREE.WebGLRenderTarget | null = null;
   private quality: ResolvedTier = 'medium';
@@ -276,18 +330,36 @@ export class RenderPipeline {
       }
     }
 
-    // Mathematical NaN/Inf firewall + zero-extra-pass survival-horror grade right before Bloom
-    const sanitize = new SanitizeHdrPass();
-    sanitize.setGrade(0, 0, visualStyle !== 'ps2');
-    this.sanitizePass = sanitize;
-    composer.addPass(sanitize);
+    // NZ-007D: Keep full standalone SanitizeHdrPass on `high`; on `medium` merge grade + NaN clamp
+    // directly into EffectPass + Bloom luminance shader (saves a full-screen 1280×720 HalfFloat pass!).
+    this.sanitizePass = null;
+    this.horrorGradeEffect = null;
+    if (resolved === 'high') {
+      const sanitize = new SanitizeHdrPass();
+      sanitize.setGrade(0, 0, visualStyle !== 'ps2');
+      this.sanitizePass = sanitize;
+      composer.addPass(sanitize);
+    }
 
     const bloom = new BloomEffect({
       mipmapBlur: true,
       luminanceThreshold: 1.38,
       intensity: resolved === 'high' ? 0.28 : 0.2,
       radius: 0.54,
+      resolutionScale: resolved === 'high' ? 0.75 : 0.35,
+      levels: resolved === 'high' ? 7 : 5,
     });
+    if (resolved !== 'high') {
+      // Exact NaN/Inf firewall directly inside Bloom's luminance downsample (zero extra RT pass!)
+      const lm = bloom.luminanceMaterial;
+      if (typeof lm.fragmentShader === 'string' && lm.fragmentShader.includes('vec4 texel=texture2D(inputBuffer,vUv);')) {
+        lm.fragmentShader = lm.fragmentShader.replace(
+          'vec4 texel=texture2D(inputBuffer,vUv);',
+          'vec4 texel=texture2D(inputBuffer,vUv);if(!(texel.r>=0.0&&texel.r<=64.0))texel.r=0.0;if(!(texel.g>=0.0&&texel.g<=64.0))texel.g=0.0;if(!(texel.b>=0.0&&texel.b<=64.0))texel.b=0.0;texel.rgb=min(texel.rgb,vec3(12.0));'
+        );
+        lm.needsUpdate = true;
+      }
+    }
     this.bloom = bloom;
 
     const toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
@@ -341,6 +413,9 @@ export class RenderPipeline {
       this.glitch = glitch;
       this.glitchPass = glitchPass;
     } else {
+      const grade = new HorrorGradeEffect();
+      grade.setGrade(0, 0, visualStyle !== 'ps2');
+      this.horrorGradeEffect = grade;
       const chromatic = new ChromaticAberrationEffect({
         offset: this.chromaOffset,
         radialModulation: true,
@@ -352,8 +427,8 @@ export class RenderPipeline {
       this.ps2 = ps2;
       composer.addPass(
         visualStyle === 'ps2'
-          ? new EffectPass(this.camera, bloom, chromatic, toneMapping, ps2)
-          : new EffectPass(this.camera, bloom, chromatic, toneMapping)
+          ? new EffectPass(this.camera, bloom, grade, chromatic, toneMapping, ps2)
+          : new EffectPass(this.camera, bloom, grade, chromatic, toneMapping)
       );
     }
 
@@ -374,9 +449,10 @@ export class RenderPipeline {
     const trauma = Math.max(0, Math.min(1, state.hitPulse * 0.85 + (state.downed ? 0.75 : 0)));
     const flash = Math.max(0, Math.min(1, state.lightningFlash));
 
-    if (this.sanitizePass) {
+    if (this.sanitizePass || this.horrorGradeEffect) {
       const dreadLevel = Math.min(1, Math.max(totalDreadFog * 0.9, lowHp * 0.85, blackout * 0.92, trauma * 0.7));
-      this.sanitizePass.setGrade(dreadLevel, blackout, this.visualStyle !== 'ps2');
+      this.sanitizePass?.setGrade(dreadLevel, blackout, this.visualStyle !== 'ps2');
+      this.horrorGradeEffect?.setGrade(dreadLevel, blackout, this.visualStyle !== 'ps2');
     }
     if (this.bloom) {
       const base = this.quality === 'high' ? 0.34 : 0.24;

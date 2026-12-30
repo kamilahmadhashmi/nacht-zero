@@ -54,7 +54,7 @@ Includes **9 playable weapons** (7 GLB firearms plus procedural **Solaris Ray-X*
 | Switch weapon | `1`, `2`, `Q`, or Wheel |
 | Pause / Release cursor | `Esc` or `P` |
 
-**Touch:** [`TouchControls.ts`](src/ui/TouchControls.ts) loads `nipplejs` on coarse-pointer screens with twin sticks plus `FIRE`, `R`, `E`, and `JMP`. Grenade, health kit, melee, and crouch buttons are not yet mapped; physical phone testing was not performed.
+**Touch:** [`TouchControls.ts`](src/ui/TouchControls.ts) loads `nipplejs` on coarse-pointer screens with twin sticks (`touchSensitivity` configurable `0.5×–2.0×`) plus `FIRE`, `R`, `E`, `JMP`, `G` (grenade), `H` (health kit), `F` (melee), `C` (crouch), `Q` (swap), and `RUN` (sprint), laid out with CSS safe-area insets for mobile landscape (`844×390`). Physical phone testing remains unverified.
 
 ## Engineering
 
@@ -92,7 +92,7 @@ cd nacht-zero
 npm ci
 npm run dev        # http://127.0.0.1:5173/
 npm run typecheck  # tsc --noEmit
-npm test           # 40 Vitest checks
+npm test           # 101 Vitest checks across 15 test files
 npm run build      # dist/
 npm run preview    # http://localhost:4173/
 ```

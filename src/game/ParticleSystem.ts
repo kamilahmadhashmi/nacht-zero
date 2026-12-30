@@ -87,6 +87,27 @@ export class ParticleSystem {
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  private readonly metalDecalMat = new THREE.MeshBasicMaterial({
+    color: 0x1b2028,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  private readonly woodDecalMat = new THREE.MeshBasicMaterial({
+    color: 0x26170d,
+    transparent: true,
+    opacity: 0.8,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
 
   private readonly bloodPoolMat = new THREE.MeshBasicMaterial({
@@ -328,35 +349,126 @@ export class ParticleSystem {
   }
 
   public burstBlood(pos: THREE.Vector3, headshot: boolean): void {
-    this.quarks.burstBloodMist(pos, headshot);
-    const count = headshot ? 24 : 11;
+    this.burstBloodDirectional(pos, null, headshot, false, false);
+  }
+
+  /**
+   * Restrained, direction-dependent fictional blood impact burst along the projectile trajectory.
+   * Respects `reducedEffects` accessibility by stripping mist/aerosol and capping droplet count.
+   */
+  public burstBloodDirectional(
+    pos: THREE.Vector3,
+    shotDir: THREE.Vector3 | null,
+    headshot: boolean,
+    heavy: boolean,
+    reducedEffects = false
+  ): void {
+    if (!reducedEffects) this.quarks.burstBloodMist(pos, headshot);
+    const dx = shotDir ? shotDir.x : 0;
+    const dy = shotDir ? shotDir.y : 0;
+    const dz = shotDir ? shotDir.z : 0;
+    const hasDir = shotDir !== null && dx * dx + dy * dy + dz * dz > 0.01;
+    const baseCount = headshot ? (heavy ? 12 : 9) : heavy ? 8 : 5;
+    const count = reducedEffects ? Math.max(2, Math.ceil(baseCount * 0.45)) : baseCount;
     for (let i = 0; i < count; i++) {
-      const col = headshot && i % 3 === 0 ? 0xef4444 : i % 2 === 0 ? 0x8a1010 : 0x3f0808;
+      const col = i % 3 === 0 ? 0x5c0c0e : i % 2 === 0 ? 0x3f0809 : 0x260506;
+      const spd = (headshot ? 3.2 : 2.1) + Math.random() * (heavy ? 2.4 : 1.6);
+      const vx = (hasDir ? dx * spd * 0.78 : 0) + (Math.random() - 0.5) * (headshot ? 2.4 : 1.8);
+      const vy = (hasDir ? dy * spd * 0.55 : 0.7) + 0.5 + Math.random() * (headshot ? 1.8 : 1.2);
+      const vz = (hasDir ? dz * spd * 0.78 : 0) + (Math.random() - 0.5) * (headshot ? 2.4 : 1.8);
       this.spawn(
         pos,
-        (Math.random() - 0.5) * (headshot ? 7.2 : 4.6),
-        1.4 + Math.random() * (headshot ? 4.6 : 2.8),
-        (Math.random() - 0.5) * (headshot ? 7.2 : 4.6),
+        vx,
+        vy,
+        vz,
         col,
-        headshot ? 0.34 + Math.random() * 0.32 : 0.28 + Math.random() * 0.24,
-        headshot ? 1.15 : 0.85,
+        headshot ? 0.24 + Math.random() * 0.2 : 0.2 + Math.random() * 0.16,
+        headshot ? 0.72 : 0.55,
         15
       );
     }
-    // Thick volumetric arterial blood mist cloud
-    for (let i = 0; i < (headshot ? 6 : 3); i++) {
+    if (reducedEffects) return;
+    const mistCount = headshot ? 3 : 2;
+    for (let i = 0; i < mistCount; i++) {
       this.spawnPuff(
         pos,
-        (Math.random() - 0.5) * (headshot ? 2.1 : 1.5),
-        (Math.random() - 0.15) * (headshot ? 1.5 : 1.1),
-        (Math.random() - 0.5) * (headshot ? 2.1 : 1.5),
-        headshot ? 0xb91c1c : 0x6b1214,
-        headshot ? 0.48 + Math.random() * 0.26 : 0.38 + Math.random() * 0.2,
-        headshot ? 0.36 : 0.28,
-        headshot ? 1.45 : 0.9,
-        -0.35,
+        (hasDir ? dx * 1.15 : 0) + (Math.random() - 0.5) * 0.9,
+        (hasDir ? dy * 0.75 : 0.15) + (Math.random() - 0.2) * 0.7,
+        (hasDir ? dz * 1.15 : 0) + (Math.random() - 0.5) * 0.9,
+        headshot ? 0x6f1315 : 0x4b0d0f,
+        headshot ? 0.34 + Math.random() * 0.16 : 0.26 + Math.random() * 0.14,
+        headshot ? 0.24 : 0.18,
+        headshot ? 0.85 : 0.62,
+        -0.32,
         false
       );
+    }
+  }
+
+  /**
+   * Surface-dependent ballistic impact VFX: concrete dust/chips, metal sparks, wood fragments, or damp trench soil.
+   */
+  public burstSurfaceImpact(
+    pos: THREE.Vector3,
+    normal: THREE.Vector3,
+    surface: 'concrete' | 'metal' | 'wood' | 'dirt',
+    reducedEffects = false
+  ): void {
+    const scale = reducedEffects ? 0.55 : 1.0;
+    if (surface === 'metal') {
+      const n = Math.max(2, Math.round(6 * scale));
+      this.burstSparks(pos, normal, 0xffd27d, n);
+      if (!reducedEffects) {
+        this.spawnPuff(pos, normal.x * 0.35, normal.y * 0.35, normal.z * 0.35, 0x9ca3af, 0.22, 0.08, 0.34, 0.3, false);
+      }
+    } else if (surface === 'wood') {
+      const n = Math.max(2, Math.round(5 * scale));
+      for (let i = 0; i < n; i++) {
+        this.spawn(
+          pos,
+          normal.x * (1.8 + Math.random() * 2.1) + (Math.random() - 0.5) * 2.2,
+          normal.y * (1.2 + Math.random() * 1.6) + Math.random() * 1.4,
+          normal.z * (1.8 + Math.random() * 2.1) + (Math.random() - 0.5) * 2.2,
+          i % 2 === 0 ? 0x7c5333 : 0x4b2f1c,
+          0.32 + Math.random() * 0.22,
+          0.78,
+          14,
+          this.splinterGeo,
+          12
+        );
+      }
+      this.spawnPuff(pos, normal.x * 0.45, normal.y * 0.45 + 0.15, normal.z * 0.45, 0xa89275, 0.38, 0.14, 0.55, 0.25, false);
+    } else if (surface === 'dirt') {
+      const n = Math.max(2, Math.round(4 * scale));
+      for (let i = 0; i < n; i++) {
+        this.spawn(
+          pos,
+          normal.x * (1.4 + Math.random() * 1.8) + (Math.random() - 0.5) * 1.8,
+          normal.y * (1.4 + Math.random() * 1.8) + 0.8 + Math.random() * 1.2,
+          normal.z * (1.4 + Math.random() * 1.8) + (Math.random() - 0.5) * 1.8,
+          i % 2 === 0 ? 0x3b3127 : 0x241d16,
+          0.35 + Math.random() * 0.2,
+          0.65,
+          15
+        );
+      }
+      this.spawnPuff(pos, normal.x * 0.3, normal.y * 0.35 + 0.12, normal.z * 0.3, 0x574c41, 0.42, 0.16, 0.62, 0.15, false);
+    } else {
+      // Concrete dust plume + dark angular aggregate chips (no bright arcade sparks on stone!)
+      const n = Math.max(2, Math.round(5 * scale));
+      for (let i = 0; i < n; i++) {
+        this.spawn(
+          pos,
+          normal.x * (1.6 + Math.random() * 2.2) + (Math.random() - 0.5) * 2.1,
+          normal.y * (1.0 + Math.random() * 1.5) + Math.random() * 1.2,
+          normal.z * (1.6 + Math.random() * 2.2) + (Math.random() - 0.5) * 2.1,
+          i % 2 === 0 ? 0x73706a : 0x45433f,
+          0.26 + Math.random() * 0.18,
+          0.52,
+          15
+        );
+      }
+      this.spawnPuff(pos, normal.x * 0.5, normal.y * 0.5 + 0.12, normal.z * 0.5, 0xb8b2a6, 0.48, 0.14, 0.68, 0.22, false);
     }
   }
 
@@ -532,14 +644,77 @@ export class ParticleSystem {
     this.addTracer(start, end, color, 0.18);
   }
 
-  public addBulletDecal(pos: THREE.Vector3, normal: THREE.Vector3): void {
+  public addBulletDecal(
+    pos: THREE.Vector3,
+    normal: THREE.Vector3,
+    surface: 'concrete' | 'metal' | 'wood' | 'dirt' = 'concrete'
+  ): void {
+    const nLen = normal.length();
+    if (nLen < 0.5) return; // avoid degenerate / floating decals on grazing hits
     const d = this.decals[this.decalCursor];
     this.decalCursor = (this.decalCursor + 1) % this.decals.length;
-    d.position.copy(pos).addScaledVector(normal, 0.016);
+    d.material = surface === 'metal' ? this.metalDecalMat : surface === 'wood' ? this.woodDecalMat : this.decalMat;
+    // Tighter radii avoid corner overhang on narrow beams/doorframes
+    d.scale.setScalar(surface === 'metal' ? 0.58 : surface === 'wood' ? 0.74 : 0.82);
+    d.position.copy(pos).addScaledVector(normal, 0.012 / nLen);
     d.lookAt(pos.x + normal.x, pos.y + normal.y, pos.z + normal.z);
     d.rotation.z = Math.random() * Math.PI * 2;
     d.visible = true;
     void this.tmpUp;
+  }
+
+  public getPoolStats(): {
+    activeParticles: number;
+    maxParticles: number;
+    activePuffs: number;
+    maxPuffs: number;
+    visibleDecals: number;
+    maxDecals: number;
+    projectedDecals: number;
+    maxProjectedDecals: number;
+    visibleBloodPools: number;
+    maxBloodPools: number;
+  } {
+    let activeParticles = 0;
+    for (let i = 0; i < this.particles.length; i++) if (this.particles[i].life > 0) activeParticles++;
+    let activePuffs = 0;
+    for (let i = 0; i < this.puffs.length; i++) if (this.puffs[i].life > 0) activePuffs++;
+    let visibleDecals = 0;
+    for (let i = 0; i < this.decals.length; i++) if (this.decals[i].visible) visibleDecals++;
+    let visibleBloodPools = 0;
+    for (let i = 0; i < this.bloodPools.length; i++) if (this.bloodPools[i].visible) visibleBloodPools++;
+    return {
+      activeParticles,
+      maxParticles: this.particles.length,
+      activePuffs,
+      maxPuffs: this.puffs.length,
+      visibleDecals,
+      maxDecals: this.decals.length,
+      projectedDecals: this.projectedDecals.length,
+      maxProjectedDecals: 36,
+      visibleBloodPools,
+      maxBloodPools: this.bloodPools.length,
+    };
+  }
+
+  public resetAftermath(): void {
+    for (let i = 0; i < this.decals.length; i++) this.decals[i].visible = false;
+    for (let i = 0; i < this.bloodPools.length; i++) this.bloodPools[i].visible = false;
+    for (let i = 0; i < this.particles.length; i++) {
+      this.particles[i].life = 0;
+      this.particles[i].mesh.visible = false;
+    }
+    for (let i = 0; i < this.puffs.length; i++) {
+      this.puffs[i].life = 0;
+      this.puffs[i].sprite.visible = false;
+    }
+    while (this.projectedDecals.length > 0) {
+      const old = this.projectedDecals.pop()!;
+      this.scene.remove(old);
+      old.geometry.dispose();
+    }
+    this.decalCursor = 0;
+    this.bloodPoolCursor = 0;
   }
 
   /**
@@ -554,15 +729,17 @@ export class ParticleSystem {
     size = 0.9
   ): void {
     try {
+      if (normal.lengthSq() < 0.25) return;
       this.tmpDummy.position.copy(pos);
       this.tmpDummy.lookAt(pos.x + normal.x, pos.y + normal.y, pos.z + normal.z);
       this.tmpDummy.rotateZ(Math.random() * Math.PI * 2);
-      this.tmpScale.set(size, size, 0.35);
+      // Shallow 0.22m depth prevents decal bleed-through onto back sides of thin walls & partitions
+      this.tmpScale.set(size, size, 0.22);
       const geo = new DecalGeometry(target, pos, this.tmpDummy.rotation, this.tmpScale);
       const mesh = new THREE.Mesh(geo, kind === 'blood' ? this.bloodDecalMat : this.scorchDecalMat);
       this.scene.add(mesh);
       this.projectedDecals.push(mesh);
-      if (this.projectedDecals.length > 48) {
+      if (this.projectedDecals.length > 36) {
         const old = this.projectedDecals.shift()!;
         this.scene.remove(old);
         old.geometry.dispose();

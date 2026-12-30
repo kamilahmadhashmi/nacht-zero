@@ -24,10 +24,13 @@ export function sanitizeSettings(raw: unknown): GameSettings {
     invertY: typeof obj.invertY === 'boolean' ? obj.invertY : DEFAULT_SETTINGS.invertY,
     masterVolume: clampNum(obj.masterVolume, 0, 1, DEFAULT_SETTINGS.masterVolume),
     sfxVolume: clampNum(obj.sfxVolume, 0, 1, DEFAULT_SETTINGS.sfxVolume),
+    creatureVolume: clampNum(obj.creatureVolume, 0, 1, DEFAULT_SETTINGS.creatureVolume ?? 0.85),
     ambienceVolume: clampNum(obj.ambienceVolume, 0, 1, DEFAULT_SETTINGS.ambienceVolume),
     uiVolume: clampNum(obj.uiVolume, 0, 1, DEFAULT_SETTINGS.uiVolume),
     musicVolume: clampNum(obj.musicVolume, 0, 1, DEFAULT_SETTINGS.musicVolume),
     muted: typeof obj.muted === 'boolean' ? obj.muted : DEFAULT_SETTINGS.muted,
+    audioReducedIntensity: typeof obj.audioReducedIntensity === 'boolean' ? obj.audioReducedIntensity : Boolean(DEFAULT_SETTINGS.audioReducedIntensity),
+    directionalCaptions: typeof obj.directionalCaptions === 'boolean' ? obj.directionalCaptions : Boolean(DEFAULT_SETTINGS.directionalCaptions),
     graphics: VALID_GFX.includes(obj.graphics as GraphicsQuality)
       ? (obj.graphics as GraphicsQuality)
       : DEFAULT_SETTINGS.graphics,
@@ -42,6 +45,9 @@ export function sanitizeSettings(raw: unknown): GameSettings {
       : DEFAULT_SETTINGS.visualStyle,
     showCrosshair: typeof obj.showCrosshair === 'boolean' ? obj.showCrosshair : DEFAULT_SETTINGS.showCrosshair,
     reducedMotion: typeof obj.reducedMotion === 'boolean' ? obj.reducedMotion : DEFAULT_SETTINGS.reducedMotion,
+    reducedFlashing: typeof obj.reducedFlashing === 'boolean' ? obj.reducedFlashing : Boolean(DEFAULT_SETTINGS.reducedFlashing),
+    brightness: clampNum(obj.brightness, 0.65, 1.45, DEFAULT_SETTINGS.brightness ?? 1.0),
+    touchSensitivity: clampNum(obj.touchSensitivity, 0.5, 2.0, DEFAULT_SETTINGS.touchSensitivity ?? 1.0),
     difficulty: VALID_DIFFS.includes(obj.difficulty as DifficultyId)
       ? (obj.difficulty as DifficultyId)
       : DEFAULT_SETTINGS.difficulty,

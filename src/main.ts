@@ -22,5 +22,6 @@ const hud = new HudController(initialSettings, {
 
 engine = new GameEngine(mount, initialSettings, (state) => hud.update(state));
 engine.setCoopStatusListener((status, code, isActive) => hud.setCoopStatus(status, code, isActive));
+engine.setSoundCaptionListener((text) => hud.showSoundCaption(text));
 
 window.addEventListener('beforeunload', () => engine.dispose());

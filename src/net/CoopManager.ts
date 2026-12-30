@@ -17,11 +17,31 @@ const TOPIC_PREFIX = 'nz-coop-v1/';
 const MAX_CLIENTS = 3;
 const JOIN_TIMEOUT_MS = 10000;
 const HOST_HEARTBEAT_MS = 2000;
-const HOST_TIMEOUT_MS = 7000;
+export const HOST_ACTIVE_TIMEOUT_MS = 7000;
+export const HOST_LOADING_TIMEOUT_MS = 25000;
+
+/** Phase-aware watchdog threshold: extended during map load, strict 7s during active gameplay. */
+export function getHostWatchdogTimeoutMs(hostLoading: boolean): number {
+  return hostLoading ? HOST_LOADING_TIMEOUT_MS : HOST_ACTIVE_TIMEOUT_MS;
+}
 const RELAY_URLS = [
   'wss://broker.hivemq.com:8884/mqtt',
   'wss://broker.emqx.io:8084/mqtt',
 ];
+
+function getActiveRelayUrls(): string[] {
+  // Localhost-only controlled relay override for deterministic two-client integration tests (zero prod exposure!)
+  if (typeof window !== 'undefined') {
+    const h = window.location.hostname;
+    if (h === '127.0.0.1' || h === 'localhost') {
+      const param = new URLSearchParams(window.location.search).get('relay');
+      if (param && /^ws:\/\/127\.0\.0\.1:\d+\//.test(param)) {
+        return [param];
+      }
+    }
+  }
+  return RELAY_URLS;
+}
 
 type RelayEnvelope =
   | { f: string; k: 'join' | 'leave' | 'hb' }
@@ -56,10 +76,64 @@ export class CoopManager {
   private hbWatchTimer: number | null = null;
   private lastHostSeenAt = 0;
   private hostConfirmed = false;
+  private hostLoading = false;
+  private assignedSlot: number | null = null;
   public role: CoopRole = 'solo';
   public roomCode: string | null = null;
   public localId = 'local';
   public hostPeerId: string | null = null;
+
+  /** Host deterministically assigns unique spawn slots 1..3 to all connected clients. */
+  public assignSpawnSlots(): Record<string, number> {
+    const out: Record<string, number> = {};
+    const sorted = Array.from(this.peers).sort();
+    for (let i = 0; i < sorted.length && i < MAX_CLIENTS; i++) {
+      out[sorted[i]] = i + 1;
+    }
+    return out;
+  }
+
+  public getSlotForPeer(peerId: string): number {
+    const slots = this.assignSpawnSlots();
+    return slots[peerId] ?? 1;
+  }
+
+  public applyAssignedSlots(spawnSlots?: Record<string, number>, directSlot?: number): void {
+    if (typeof directSlot === 'number' && directSlot >= 1 && directSlot <= MAX_CLIENTS) {
+      this.assignedSlot = directSlot;
+      return;
+    }
+    if (spawnSlots && typeof spawnSlots[this.localId] === 'number') {
+      this.assignedSlot = spawnSlots[this.localId];
+    }
+  }
+
+  public getSpawnSlotIndex(): number {
+    if (this.role !== 'client') return 0;
+    if (this.assignedSlot !== null) return this.assignedSlot;
+    const clientIds = [this.localId];
+    for (const pid of this.peers) {
+      if (pid !== this.hostPeerId) clientIds.push(pid);
+    }
+    clientIds.sort();
+    const idx = clientIds.indexOf(this.localId);
+    return 1 + ((idx >= 0 ? idx : 0) % 3);
+  }
+
+  public isHostLoading(): boolean {
+    return this.hostLoading;
+  }
+
+  public getActiveWatchdogTimeoutMs(): number {
+    return getHostWatchdogTimeoutMs(this.hostLoading);
+  }
+
+  public setHostLoading(loading: boolean): void {
+    this.hostLoading = loading;
+    if (loading) {
+      this.lastHostSeenAt = Date.now();
+    }
+  }
 
   constructor(cb: CoopCallbacks) {
     this.cb = cb;
@@ -85,7 +159,7 @@ export class CoopManager {
 
     const base = this.baseTopic(code);
     const relay = new MqttWsRelay({
-      urls: RELAY_URLS,
+      urls: getActiveRelayUrls(),
       clientId: id,
       keepAliveSec: 12,
       willTopic: `${base}/h`,
@@ -123,7 +197,7 @@ export class CoopManager {
 
     const base = this.baseTopic(code);
     const relay = new MqttWsRelay({
-      urls: RELAY_URLS,
+      urls: getActiveRelayUrls(),
       clientId: id,
       keepAliveSec: 12,
       willTopic: `${base}/c/${id}`,
@@ -184,7 +258,8 @@ export class CoopManager {
     this.lastHostSeenAt = Date.now();
     this.hbWatchTimer = window.setInterval(() => {
       if (this.role !== 'client' || !this.hostConfirmed) return;
-      if (Date.now() - this.lastHostSeenAt > HOST_TIMEOUT_MS) {
+      const limit = getHostWatchdogTimeoutMs(this.hostLoading);
+      if (Date.now() - this.lastHostSeenAt > limit) {
         this.disconnect();
         this.cb.onHostDisconnect?.();
       }
@@ -354,6 +429,8 @@ export class CoopManager {
     }
     this.peers.clear();
     this.hostConfirmed = false;
+    this.hostLoading = false;
+    this.assignedSlot = null;
     this.role = 'solo';
     this.roomCode = null;
     this.hostPeerId = null;

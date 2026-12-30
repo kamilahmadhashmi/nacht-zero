@@ -3,6 +3,7 @@ import { MeshoptDecoder } from 'meshoptimizer';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { bindHeightFogToObject } from '../render/HeightFogShader';
+import { assetLibrary } from '../game/AssetLibrary';
 import type { AABB } from '../game/types';
 import type { MapBlueprint } from './MapData';
 import type { TextureFactory } from './TextureFactory';
@@ -77,7 +78,10 @@ export interface WorldDetailHandles {
     enableFx: boolean,
     blackout?: number,
     chainImpulse?: number,
-    curtainGust?: number
+    curtainGust?: number,
+    playerX?: number,
+    playerZ?: number,
+    anyYardDoorOpen?: boolean
   ) => void;
   dispose: () => void;
 }
@@ -441,6 +445,20 @@ export function buildWorldDetail(
       { x: -4.8, z: -2.6 },
       { x: 4.8, z: -2.6 },
     ];
+    const sharedWashMat = enableHighDetail
+      ? trackMat(
+          new THREE.MeshBasicMaterial({
+            map: washTex,
+            color: 0xaad4f5,
+            transparent: true,
+            opacity: 0.06,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+          })
+        )
+      : null;
+    if (sharedWashMat) fluorWashMats.push(sharedWashMat);
     for (const fs of fluorSpots) {
       const h = new THREE.Mesh(housingGeo, darkIronMat);
       h.position.set(fs.x, cy - 0.42, fs.z);
@@ -456,21 +474,9 @@ export function buildWorldDetail(
       const t = new THREE.Mesh(tubeGeo, fluorMat);
       t.position.set(fs.x, cy - 0.5, fs.z);
       cg.add(t);
-      if (enableHighDetail) {
-        const wMat = trackMat(
-          new THREE.MeshBasicMaterial({
-            map: washTex,
-            color: 0xaad4f5,
-            transparent: true,
-            opacity: 0.06,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
-            side: THREE.DoubleSide,
-          })
-        );
-        fluorWashMats.push(wMat);
+      if (sharedWashMat) {
         for (const ry of [0, Math.PI / 2]) {
-          const wp = new THREE.Mesh(washGeo, wMat);
+          const wp = new THREE.Mesh(washGeo, sharedWashMat);
           wp.position.set(fs.x, cy - 2.35, fs.z);
           wp.rotation.y = ry;
           cg.add(wp);
@@ -603,9 +609,17 @@ export function buildWorldDetail(
   //     Maintenance Tunnel pipes & Central Containment Chamber lintel!
   buildBlackVeilZones(root, tex, darkIronMat, fluorMat, trackGeo, trackMat, trackTex);
 
-  // 8) ASYNC CC0 POLY HAVEN INDUSTRIAL HORROR PROPS (skip on Low preset for weak laptops!)
+  // 8) ASYNC CC0 POLY HAVEN INDUSTRIAL HORROR PROPS (room-split, InstancedMesh batched, P0-gated!)
+  const bayPropsGroup = new THREE.Group();
+  bayPropsGroup.name = 'nz_bay_props';
+  bayPropsGroup.userData.nzNoBatch = true;
+  const yardPropsGroup = new THREE.Group();
+  yardPropsGroup.name = 'nz_yard_props';
+  yardPropsGroup.userData.nzNoBatch = true;
+  root.add(bayPropsGroup, yardPropsGroup);
+
   if (enableHighDetail) {
-    loadAndPlaceProps(root, staticColliders, bulletMeshes, () => disposed, curtainMeshes);
+    loadAndPlaceProps(bayPropsGroup, yardPropsGroup, staticColliders, bulletMeshes, () => disposed, curtainMeshes);
   }
 
   return {
@@ -619,9 +633,22 @@ export function buildWorldDetail(
       enableFx,
       blackout = 0,
       chainImpulse = 0,
-      curtainGust = 0
+      curtainGust = 0,
+      playerX,
+      playerZ,
+      anyYardDoorOpen = false
     ) => {
       if (disposed) return;
+
+      // Conservative zero-pop portal visibility culling for async props:
+      // - Solid brick North Divider separates Bay 04 (z > -6.6) from Switchyard (z < -7.2) with zero windows.
+      // - Expansion wings (Sewers, North Tunnel, Bio-Chamber) have zero sightline back into Bay 04 interiors.
+      if (playerX !== undefined && playerZ !== undefined) {
+        const hideBay = (playerX < -17.6 && playerZ > -27.2) || playerZ < -27.8 || playerX > 17.6;
+        const hideYard = playerZ > -6.6 && !anyYardDoorOpen;
+        bayPropsGroup.visible = !hideBay;
+        yardPropsGroup.visible = !hideYard;
+      }
 
       const blk = Math.max(0, Math.min(1, blackout));
       const chImp = Math.max(0, Math.min(1, chainImpulse));
@@ -1262,7 +1289,8 @@ function buildDecalsAndPuddles(
  * Zero collision breakage on kiting lanes — non-blocking on initial boot!
  */
 function loadAndPlaceProps(
-  root: THREE.Group,
+  bayGroup: THREE.Group,
+  yardGroup: THREE.Group,
   _staticColliders: AABB[],
   _bulletMeshes: THREE.Object3D[],
   isDisposed: () => boolean,
@@ -1362,8 +1390,7 @@ function loadAndPlaceProps(
     // PROJECT DREADNOUGHT — ORIGINAL BLENDER 4.2.9 LTS BEVELED ARCHITECTURAL / RAILWAY / MEDICAL KITS!
     // Quarantine Ward walk-through decontamination airlock arch framing the Ward doorway
     { url: './models/kit/kit_decon_arch.glb', targetHeight: 3.18, x: -5.75, y: 0, z: -1.1, rotY: 0, castShadow: true },
-    // Draped vinyl isolation privacy curtains framing the Ward hospital bed from the side (clear sightlines!)
-    { url: './models/kit/kit_iso_curtain.glb', targetHeight: 2.85, x: -9.85, y: 0.25, z: -4.15, rotY: Math.PI / 2 },
+    // Draped vinyl isolation privacy curtain framing the Ward hospital bed (clear of medkitWallBuy!)
     { url: './models/kit/kit_iso_curtain.glb', targetHeight: 2.85, x: -8.35, y: 0.25, z: -5.85, rotY: 0.08 },
     // Heavy industrial high-voltage transformers seated cleanly on solid wall (zero doorway overlap!)
     { url: './models/kit/kit_transformer.glb', targetHeight: 2.15, x: 1.55, y: 0, z: -5.92, rotY: 0, castShadow: true },
@@ -1376,9 +1403,15 @@ function loadAndPlaceProps(
     { url: './models/kit/kit_vent_fan.glb', targetHeight: 1.56, x: 0.0, y: 3.92, z: -6.54, rotY: 0 },
   ];
 
-  // Deduplicate downloads: each unique GLB fetched & normalized ONCE, then cloned cleanly!
-  const cache = new Map<string, Promise<THREE.Group | null>>();
-  const fetchBase = (url: string): Promise<THREE.Group | null> => {
+  // Deduplicate downloads: each unique GLB fetched & normalized ONCE, then GPU-instanced per room!
+  interface BasePropAsset {
+    scene: THREE.Group;
+    minY: number;
+    safeH: number;
+    subMeshes: { geo: THREE.BufferGeometry; mat: THREE.Material | THREE.Material[]; relMat: THREE.Matrix4 }[];
+  }
+  const cache = new Map<string, Promise<BasePropAsset | null>>();
+  const fetchBase = (url: string): Promise<BasePropAsset | null> => {
     let p = cache.get(url);
     if (!p) {
       p = new Promise((resolve) => {
@@ -1389,14 +1422,41 @@ function loadAndPlaceProps(
             const scene = gltf.scene;
             scene.traverse((obj) => {
               if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
-                obj.material.roughness = Math.max(0.55, obj.material.roughness);
-                obj.material.envMapIntensity = 0.58;
-                obj.material.color.multiplyScalar(0.84);
+                // Prevent Three.js from spawning a full-scene transmissionRenderTarget pass (2x draw calls & 2x tris!)
+                // for tiny glass gauges/bulbs on prop_generator.glb and prop_lamp_hanging.glb.
+                if (obj.material instanceof THREE.MeshPhysicalMaterial && obj.material.transmission > 0) {
+                  obj.material.transmission = 0;
+                  obj.material.transparent = true;
+                  obj.material.opacity = Math.min(obj.material.opacity, 0.36);
+                  obj.material.roughness = 0.16;
+                  obj.material.metalness = 0.12;
+                  obj.material.depthWrite = false;
+                } else {
+                  obj.material.roughness = Math.max(0.55, obj.material.roughness);
+                  obj.material.envMapIntensity = 0.58;
+                  obj.material.color.multiplyScalar(0.84);
+                }
               }
             });
             bindHeightFogToObject(scene);
             g.add(scene);
-            resolve(g);
+            g.updateMatrixWorld(true);
+            const box = new THREE.Box3().setFromObject(g);
+            const size = new THREE.Vector3();
+            box.getSize(size);
+            const safeH = Math.max(0.001, size.y);
+            const subMeshes: BasePropAsset['subMeshes'] = [];
+            g.traverse((obj) => {
+              if (obj instanceof THREE.Mesh) {
+                obj.geometry.computeBoundingSphere();
+                subMeshes.push({
+                  geo: obj.geometry,
+                  mat: obj.material,
+                  relMat: obj.matrixWorld.clone(),
+                });
+              }
+            });
+            resolve({ scene: g, minY: box.min.y, safeH, subMeshes });
           },
           undefined,
           (err) => {
@@ -1410,27 +1470,151 @@ function loadAndPlaceProps(
     return p;
   };
 
+  // Partition placements by room: Loading Bay 04 (P0 spawn view) vs Switchyard (P1 deferred)
+  const bayByUrl = new Map<string, PropPlacement[]>();
+  const yardByUrl = new Map<string, PropPlacement[]>();
   for (const pl of placements) {
-    void fetchBase(pl.url).then((base) => {
-      if (!base || isDisposed()) return;
-      const clone = base.clone(true);
-      clone.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(clone);
-      const size = new THREE.Vector3();
-      box.getSize(size);
-      const safeH = Math.max(0.001, size.y);
-      const s = (pl.targetHeight / safeH) * (pl.scale ?? 1);
+    const bucket = pl.z > -7.0 ? bayByUrl : yardByUrl;
+    let list = bucket.get(pl.url);
+    if (!list) {
+      list = [];
+      bucket.set(pl.url, list);
+    }
+    list.push(pl);
+  }
+
+  const placePos = new THREE.Vector3();
+  const placeEuler = new THREE.Euler();
+  const placeQuat = new THREE.Quaternion();
+  const placeScale = new THREE.Vector3();
+  const placeMat = new THREE.Matrix4();
+  const finalMat = new THREE.Matrix4();
+
+  const placeBucket = (targetGroup: THREE.Group, url: string, list: PropPlacement[], base: BasePropAsset): void => {
+    const isCurtain = url.includes('kit_iso_curtain');
+    // Batch >= 2 identical static props inside the same room into ONE InstancedMesh per sub-mesh
+    // (avoids calling geo.applyMatrix4() so quantized meshopt attributes remain intact & compact!).
+    if (!isCurtain && list.length >= 2 && base.subMeshes.length > 0 && base.subMeshes.every((sm) => !Array.isArray(sm.mat))) {
+      const anyShadow = list.some((p) => Boolean(p.castShadow));
+      for (const sm of base.subMeshes) {
+        const inst = new THREE.InstancedMesh(sm.geo, sm.mat as THREE.Material, list.length);
+        inst.name = `inst:${url.split('/').pop() ?? url}`;
+        inst.castShadow = anyShadow;
+        inst.receiveShadow = true;
+        inst.userData.nzNoBatch = true;
+        for (let i = 0; i < list.length; i++) {
+          const pl = list[i];
+          const s = (pl.targetHeight / base.safeH) * (pl.scale ?? 1);
+          placePos.set(pl.x, pl.y - base.minY * s, pl.z);
+          placeEuler.set(pl.rotX ?? 0, pl.rotY, pl.rotZ ?? 0);
+          placeQuat.setFromEuler(placeEuler);
+          placeScale.setScalar(s);
+          placeMat.compose(placePos, placeQuat, placeScale);
+          finalMat.multiplyMatrices(placeMat, sm.relMat);
+          inst.setMatrixAt(i, finalMat);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        inst.frustumCulled = true;
+        targetGroup.add(inst);
+      }
+      return;
+    }
+
+    for (const pl of list) {
+      const clone = base.scene.clone(true);
+      clone.name = `prop:${url.split('/').pop() ?? url}`;
+      const s = (pl.targetHeight / base.safeH) * (pl.scale ?? 1);
       clone.scale.setScalar(s);
-      clone.position.set(pl.x, pl.y - box.min.y * s, pl.z);
+      clone.position.set(pl.x, pl.y - base.minY * s, pl.z);
       clone.rotation.set(pl.rotX ?? 0, pl.rotY, pl.rotZ ?? 0);
       clone.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.castShadow = Boolean(pl.castShadow);
           obj.receiveShadow = true;
+          obj.frustumCulled = true;
         }
       });
-      root.add(clone);
-      if (pl.url.includes('kit_iso_curtain')) {
+      targetGroup.add(clone);
+      if (isCurtain) {
+        // NZ-004B: Replace clean bright vinyl shower-curtain look with filthy, yellowed,
+        // blood-splattered, torn Soviet quarantine sheeting (zero extra downloads!).
+        const cc = document.createElement('canvas');
+        cc.width = 256; cc.height = 512;
+        const cctx = cc.getContext('2d')!;
+        const bg = cctx.createLinearGradient(0, 0, 0, 512);
+        bg.addColorStop(0, '#807a68');
+        bg.addColorStop(0.55, '#726a55');
+        bg.addColorStop(0.86, '#4f4634');
+        bg.addColorStop(1, '#32291e');
+        cctx.fillStyle = bg;
+        cctx.fillRect(0, 0, 256, 512);
+        // Vertical grime fold streaks & dried dark-crimson splashes
+        for (let i = 0; i < 18; i++) {
+          const sx = (i * 19) % 256;
+          cctx.fillStyle = i % 3 === 0 ? 'rgba(26, 22, 16, 0.34)' : 'rgba(66, 60, 44, 0.24)';
+          cctx.fillRect(sx, 0, 6 + (i % 5) * 3, 512);
+        }
+        const bsplat = cctx.createRadialGradient(132, 320, 12, 132, 320, 102);
+        bsplat.addColorStop(0, 'rgba(72, 10, 11, 0.92)');
+        bsplat.addColorStop(0.55, 'rgba(54, 10, 10, 0.52)');
+        bsplat.addColorStop(1, 'rgba(0,0,0,0)');
+        cctx.fillStyle = bsplat;
+        cctx.fillRect(20, 200, 220, 280);
+        // Jagged torn bottom hem & rip gashes (alpha cutout)
+        cctx.globalCompositeOperation = 'destination-out';
+        cctx.beginPath();
+        cctx.moveTo(0, 512);
+        for (let x = 0; x <= 256; x += 16) {
+          cctx.lineTo(x, 452 + Math.sin(x * 0.11 + curtainMeshes.length * 1.3) * 28 + (x % 32 === 0 ? -18 : 10));
+        }
+        cctx.lineTo(256, 512);
+        cctx.closePath();
+        cctx.fill();
+        cctx.beginPath();
+        cctx.moveTo(92, 140); cctx.lineTo(112, 240); cctx.lineTo(96, 330); cctx.lineTo(86, 240);
+        cctx.closePath();
+        cctx.fill();
+        cctx.globalCompositeOperation = 'source-over';
+        const cTex = new THREE.CanvasTexture(cc);
+        cTex.colorSpace = THREE.SRGBColorSpace;
+        const cMat = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: cTex,
+          roughness: 0.88,
+          metalness: 0.02,
+          alphaTest: 0.32,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.96,
+        });
+        clone.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            // kit_iso_curtain.glb CurtainMesh ships without TEXCOORD_0 — project planar UVs so
+            // grime folds, blood splatter and torn alpha-cutout hem actually render!
+            const g = obj.geometry;
+            if (!g.attributes.uv && g.attributes.position) {
+              const pos = g.attributes.position;
+              g.computeBoundingBox();
+              const bb = g.boundingBox!;
+              const spanX = Math.max(0.001, bb.max.x - bb.min.x);
+              const spanY = Math.max(0.001, bb.max.y - bb.min.y);
+              const spanZ = Math.max(0.001, bb.max.z - bb.min.z);
+              const useX = spanX >= spanZ;
+              const minU = useX ? bb.min.x : bb.min.z;
+              const spanU = useX ? spanX : spanZ;
+              const uvArr = new Float32Array(pos.count * 2);
+              for (let vi = 0; vi < pos.count; vi++) {
+                const uCoord = ((useX ? pos.getX(vi) : pos.getZ(vi)) - minU) / spanU;
+                const vCoord = (pos.getY(vi) - bb.min.y) / spanY;
+                uvArr[vi * 2] = uCoord;
+                uvArr[vi * 2 + 1] = vCoord;
+              }
+              g.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+            }
+            obj.material = cMat;
+          }
+        });
         curtainMeshes.push({
           mesh: clone,
           baseRotX: clone.rotation.x,
@@ -1438,8 +1622,32 @@ function loadAndPlaceProps(
           phase: curtainMeshes.length * 1.9,
         });
       }
+    }
+  };
+
+  // Bounded-concurrency fetch pool (concurrency = 4) prevents saturating initial startup bandwidth.
+  const runUrlPool = async (targetGroup: THREE.Group, byUrl: Map<string, PropPlacement[]>, concurrency: number): Promise<void> => {
+    const entries = Array.from(byUrl.entries());
+    let idx = 0;
+    const workers = Array.from({ length: Math.min(concurrency, entries.length) }, async () => {
+      while (idx < entries.length) {
+        if (isDisposed()) return;
+        const [url, list] = entries[idx++];
+        const base = await fetchBase(url);
+        if (!base || isDisposed()) continue;
+        placeBucket(targetGroup, url, list, base);
+      }
     });
-  }
+    await Promise.all(workers);
+  };
+
+  // P0: Load Bay 04 spawn props immediately (concurrency 4), then P1: defer Switchyard props until after P0 finishes!
+  void runUrlPool(bayGroup, bayByUrl, 4).then(() =>
+    assetLibrary.waitForP0().then(() => {
+      if (isDisposed()) return;
+      return runUrlPool(yardGroup, yardByUrl, 4);
+    })
+  );
 }
 
 /**

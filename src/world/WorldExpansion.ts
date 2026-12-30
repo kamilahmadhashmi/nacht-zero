@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { bindHeightFogToObject } from '../render/HeightFogShader';
+import { assetLibrary } from '../game/AssetLibrary';
 import type { AABB, ZoneDef } from '../game/types';
 import type { LightFixture, SignSpec, WallSegment } from './MapData';
 import type { TextureFactory } from './TextureFactory';
@@ -196,7 +197,16 @@ export interface ExpansionDiagnostics {
 export interface ExpansionHandle {
   group: THREE.Group;
   getDiagnostics: () => ExpansionDiagnostics;
-  update: (worldTime: number, powerOn: boolean, blackout: number, px?: number, pz?: number) => void;
+  getWingVisibility: () => { sewerVisible: boolean; scifiVisible: boolean };
+  update: (
+    worldTime: number,
+    powerOn: boolean,
+    blackout: number,
+    px?: number,
+    pz?: number,
+    westDoorOpen?: boolean,
+    eastDoorOpen?: boolean
+  ) => void;
   dispose: () => void;
 }
 
@@ -404,11 +414,11 @@ export function buildWorldExpansion(
     group.add(wm);
   }
 
-  // Subtle glowing cryo core silhouette inside the containment pod
+  // Murky contaminated bio-cyan cryo core silhouette inside the containment pod
   const podCoreMat = trackMat(new THREE.MeshBasicMaterial({
-    color: 0x2dd4bf,
+    color: 0x1e8f86,
     transparent: true,
-    opacity: 0.26,
+    opacity: 0.21,
     depthWrite: false,
   }));
   const podCore = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.54, 0.54, 2.3, 14)), podCoreMat);
@@ -416,33 +426,63 @@ export function buildWorldExpansion(
   podCore.userData.nzNoBatch = true;
   group.add(podCore);
 
-  // Subtle translucent bio-horror silhouette suspended inside the containment pod
+  // NZ-004C: Disturbing sculpted hunched spine/ribcage/tendril horror silhouette inside the breached pod
   const specimenMat = trackMat(new THREE.MeshStandardMaterial({
-    color: 0x3b1a18,
+    color: 0x2a0f10,
+    roughness: 0.28,
+    metalness: 0.14,
+    emissive: 0x1c0506,
+    emissiveIntensity: 0.65,
+  }));
+  const ribBoneMat = trackMat(new THREE.MeshStandardMaterial({
+    color: 0x6c594b,
     roughness: 0.42,
     metalness: 0.08,
-    emissive: 0x1a0606,
-    emissiveIntensity: 0.55,
+    emissive: 0x140d08,
+    emissiveIntensity: 0.35,
   }));
   const specGroup = new THREE.Group();
-  specGroup.position.set(27.0, 1.75, -27.0);
+  specGroup.position.set(27.0, 1.72, -27.0);
   specGroup.userData.nzNoBatch = true;
-  const specTorso = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.22, 0.92, 8)), specimenMat);
-  specTorso.rotation.x = 0.08;
-  specGroup.add(specTorso);
-  const specHead = new THREE.Mesh(trackGeo(new THREE.IcosahedronGeometry(0.16, 1)), specimenMat);
-  specHead.position.set(0, 0.62, 0.06);
-  specHead.scale.set(0.85, 1.18, 0.92);
+  // Curved hunched spine (7 tapered vertebrae discs forming an unnatural S-curve)
+  const spineGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.072, 0.14, 8));
+  for (let i = 0; i < 7; i++) {
+    const seg = new THREE.Mesh(spineGeo, specimenMat);
+    const t = i / 6;
+    seg.position.set(Math.sin(t * 2.4) * 0.04, -0.45 + t * 1.05, Math.sin(t * Math.PI) * 0.14);
+    seg.rotation.x = 0.35 - t * 0.58;
+    specGroup.add(seg);
+  }
+  // Flared asymmetric ribcage arches wrapping the upper torso
+  const ribGeo = trackGeo(new THREE.TorusGeometry(0.22, 0.022, 6, 12, Math.PI * 1.45));
+  for (let r = 0; r < 5; r++) {
+    const rib = new THREE.Mesh(ribGeo, ribBoneMat);
+    const s = 0.85 + Math.sin(r * 0.72) * 0.28;
+    rib.scale.set(s, s * 0.82, 1);
+    rib.position.set(0, -0.02 + r * 0.125, 0.08 + r * 0.015);
+    rib.rotation.set(Math.PI / 2 + 0.24, 0, Math.PI * 0.77 + (r % 2 === 0 ? 0.06 : -0.06));
+    specGroup.add(rib);
+  }
+  // Elongated skewed cranial mass + mandible spike
+  const specHead = new THREE.Mesh(trackGeo(new THREE.IcosahedronGeometry(0.145, 1)), ribBoneMat);
+  specHead.position.set(0.04, 0.68, 0.16);
+  specHead.scale.set(0.76, 1.32, 1.08);
+  specHead.rotation.set(0.32, 0.18, -0.22);
   specGroup.add(specHead);
+  // Elongated twisted multi-jointed limbs & fused lower tendrils plunging into pedestal
+  const limbGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.02, 0.68, 6));
   for (const side of [-1, 1]) {
-    const limb = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.032, 0.85, 6)), specimenMat);
-    limb.position.set(side * 0.24, 0.05, 0.12);
-    limb.rotation.z = side * 0.22;
-    limb.rotation.x = 0.28;
-    specGroup.add(limb);
-    const leg = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.035, 0.72, 6)), specimenMat);
-    leg.position.set(side * 0.11, -0.68, -0.02);
-    leg.rotation.z = side * 0.08;
+    const upper = new THREE.Mesh(limbGeo, specimenMat);
+    upper.position.set(side * 0.25, 0.22, 0.14);
+    upper.rotation.set(0.55, side * 0.18, side * 0.36);
+    specGroup.add(upper);
+    const fore = new THREE.Mesh(limbGeo, specimenMat);
+    fore.position.set(side * 0.34, -0.32, 0.24);
+    fore.rotation.set(-0.28, 0, side * 0.12);
+    specGroup.add(fore);
+    const leg = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.048, 0.028, 0.86, 6)), specimenMat);
+    leg.position.set(side * 0.12, -0.68, -0.04);
+    leg.rotation.set(0.14, 0, side * 0.14);
     specGroup.add(leg);
   }
   group.add(specGroup);
@@ -579,6 +619,7 @@ export function buildWorldExpansion(
       const srcMat = Array.isArray(srcMesh.material) ? srcMesh.material[0] : srcMesh.material;
       const mat = matResolver(srcMat, srcMesh.name);
       const inst = new THREE.InstancedMesh(geo, mat, placements.length);
+      inst.name = `exp:${srcMesh.name || 'mod'}`;
       inst.castShadow = false;
       inst.receiveShadow = receiveShadow;
       inst.userData.nzNoBatch = true;
@@ -592,7 +633,7 @@ export function buildWorldExpansion(
       }
       inst.instanceMatrix.needsUpdate = true;
       inst.computeBoundingSphere();
-      inst.frustumCulled = false;
+      inst.frustumCulled = true;
       bindHeightFogToObject(inst);
       targetGroup.add(inst);
       instanceBatches++;
@@ -936,38 +977,11 @@ export function buildWorldExpansion(
     },
   };
 
-  // 7) Lazy-load all expansion GLBs cleanly in parallel (non-blocking!)
+  // 7) P2-deferred bounded-concurrency (4) GLB streaming — keeps initial playable transfer small!
+  // Structural collision shells, decals, water, and pathfinding are already active on frame 1.
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
 
-  const loadTasks: Promise<void>[] = [];
-  for (const [key, entry] of Object.entries(sewerLayouts)) {
-    loadTasks.push(
-      new Promise<void>((resolve) => {
-        loader.load(
-          entry.url,
-          (gltf) => {
-            if (disposed) { resolve(); return; }
-            spawnInstanced(
-              sewerGroup,
-              gltf.scene,
-              entry.list,
-              (orig) => mapSewerMat(orig, entry.role),
-              2.2,
-              true
-            );
-            sewerCount += entry.list.length;
-            resolve();
-          },
-          undefined,
-          () => {
-            failed.push(`${key}:${entry.url}`);
-            resolve();
-          }
-        );
-      })
-    );
-  }
   // Compact warm-amber bulbs tucked cleanly inside every caged sewer lamp (replaces solid amber cube!)
   const bulbGeo = trackGeo(new THREE.SphereGeometry(0.085, 8, 6));
   const lampList = sewerLayouts.caged_lamp.list;
@@ -987,54 +1001,151 @@ export function buildWorldExpansion(
   }
   bulbInst.instanceMatrix.needsUpdate = true;
   bulbInst.computeBoundingSphere();
-  bulbInst.frustumCulled = false;
+  bulbInst.frustumCulled = true;
   sewerGroup.add(bulbInst);
 
-  for (const [key, entry] of Object.entries(scifiLayouts)) {
-    loadTasks.push(
-      new Promise<void>((resolve) => {
-        loader.load(
-          entry.url,
-          (gltf) => {
-            if (disposed) { resolve(); return; }
-            spawnInstanced(
-              scifiGroup,
-              gltf.scene,
-              entry.list,
-              (orig, meshName) => mapSciFiMat(orig, meshName, key),
-              2.6,
-              true
-            );
-            scifiCount += entry.list.length;
-            resolve();
-          },
-          undefined,
-          () => {
-            failed.push(`${key}:${entry.url}`);
-            resolve();
-          }
-        );
-      })
+  const taskFactories: (() => Promise<void>)[] = [];
+  for (const [key, entry] of Object.entries(sewerLayouts)) {
+    taskFactories.push(
+      () =>
+        new Promise<void>((resolve) => {
+          if (disposed) { resolve(); return; }
+          loader.load(
+            entry.url,
+            (gltf) => {
+              if (disposed) { resolve(); return; }
+              spawnInstanced(
+                sewerGroup,
+                gltf.scene,
+                entry.list,
+                (orig) => mapSewerMat(orig, entry.role),
+                2.2,
+                true
+              );
+              sewerCount += entry.list.length;
+              resolve();
+            },
+            undefined,
+            () => {
+              failed.push(`${key}:${entry.url}`);
+              resolve();
+            }
+          );
+        })
     );
   }
 
-  void Promise.all(loadTasks).then(() => {
+  for (const [key, entry] of Object.entries(scifiLayouts)) {
+    taskFactories.push(
+      () =>
+        new Promise<void>((resolve) => {
+          if (disposed) { resolve(); return; }
+          loader.load(
+            entry.url,
+            (gltf) => {
+              if (disposed) { resolve(); return; }
+              spawnInstanced(
+                scifiGroup,
+                gltf.scene,
+                entry.list,
+                (orig, meshName) => mapSciFiMat(orig, meshName, key),
+                2.6,
+                true
+              );
+              scifiCount += entry.list.length;
+              resolve();
+            },
+            undefined,
+            () => {
+              failed.push(`${key}:${entry.url}`);
+              resolve();
+            }
+          );
+        })
+    );
+  }
+
+  void assetLibrary.waitForP0().then(async () => {
+    if (disposed) return;
+    let idx = 0;
+    const workers = Array.from({ length: Math.min(4, taskFactories.length) }, async () => {
+      while (idx < taskFactories.length) {
+        if (disposed) return;
+        const fn = taskFactories[idx++];
+        await fn();
+      }
+    });
+    await Promise.all(workers);
     if (disposed) return;
     syncMaps();
     loaded = true;
   });
 
-  // Subtle living horror update + zero-pop portal visibility culling between opposite wings
-  const update = (worldTime: number, powerOn: boolean, blackout: number, px?: number, pz?: number) => {
+  // Exact conservative 2D portal sightline test from inside Loading Bay 04 (pz > -6.6)
+  // through an open blast door (z = -7, x in [dx1, dx2]) onto a Switchyard portal (x = portalX, z in [pz1, pz2]).
+  const bayCanSeePortal = (
+    px: number,
+    pz: number,
+    dx1: number,
+    dx2: number,
+    portalX: number,
+    pz1: number,
+    pz2: number
+  ): boolean => {
+    const dz = -7.0 - pz;
+    if (dz >= -0.05) return true; // right on doorway threshold: keep visible
+    const tx = portalX - px;
+    let zMin = Infinity;
+    let zMax = -Infinity;
+    for (const dx of [dx1, dx2]) {
+      const denom = dx - px;
+      if (Math.abs(denom) < 1e-4) continue;
+      // Only rays going outward toward portalX's side matter
+      if ((tx < 0 && denom >= 0) || (tx > 0 && denom <= 0)) continue;
+      const t = tx / denom;
+      if (t <= 1.0) continue;
+      const zHit = pz + dz * t;
+      if (zHit < zMin) zMin = zHit;
+      if (zHit > zMax) zMax = zHit;
+    }
+    if (zMin === Infinity) return false;
+    return zMax >= pz1 && zMin <= pz2;
+  };
+
+  // Subtle living horror update + zero-pop portal visibility culling between Bay 04 & opposite wings
+  const update = (
+    worldTime: number,
+    powerOn: boolean,
+    blackout: number,
+    px?: number,
+    pz?: number,
+    westDoorOpen = true,
+    eastDoorOpen = true
+  ) => {
     if (worldTime - lastSyncTime > 1.2) {
       lastSyncTime = worldTime;
       syncMaps();
     }
     if (px !== undefined && pz !== undefined) {
-      // Deep inside west sewers: Sci-Fi east wing is 100% behind Switchyard & Boxcar
-      const hideScifi = px < -18.5 && pz > -27.2;
-      // Deep inside east sector: West sewer wing is 100% behind Switchyard & Boxcar
-      const hideSewer = px > 18.5 && pz > -27.2;
+      let hideSewer = false;
+      let hideScifi = false;
+      if (pz > -6.6) {
+        // Inside Loading Bay 04: both expansion wings are 100% occluded unless an open blast door
+        // yields a valid diagonal sightline onto Portal W (-17, -21..-17) or Portal E (+17, -21..-17).
+        const seesWest =
+          (westDoorOpen && bayCanSeePortal(px, pz, -7.4, -2.6, -17.0, -20.9, -17.1)) ||
+          (eastDoorOpen && bayCanSeePortal(px, pz, 2.6, 7.4, -17.0, -20.9, -17.1));
+        const seesEast =
+          (westDoorOpen && bayCanSeePortal(px, pz, -7.4, -2.6, 17.0, -20.9, -17.1)) ||
+          (eastDoorOpen && bayCanSeePortal(px, pz, 2.6, 7.4, 17.0, -20.9, -17.1));
+        hideSewer = !seesWest;
+        hideScifi = !seesEast;
+      } else {
+        // Deep inside west sewers: Sci-Fi east wing is 100% behind Switchyard & Boxcar
+        hideScifi = px < -18.5 && pz > -27.2;
+        // Deep inside east sector: West sewer wing is 100% behind Switchyard & Boxcar
+        hideSewer = px > 18.5 && pz > -27.2;
+      }
       scifiGroup.visible = !hideScifi;
       sewerGroup.visible = !hideSewer;
       podCore.visible = !hideScifi;
@@ -1066,6 +1177,10 @@ export function buildWorldExpansion(
       totalInstances,
       sewerCount,
       scifiCount,
+    }),
+    getWingVisibility: () => ({
+      sewerVisible: sewerGroup.visible,
+      scifiVisible: scifiGroup.visible,
     }),
     update,
     dispose: () => {

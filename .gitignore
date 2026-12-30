@@ -3,6 +3,9 @@ dist/
 .env
 .env.*
 *.log
+*.zip
 .DS_Store
 Thumbs.db
 artifacts/
+.ai-command/
+scripts/

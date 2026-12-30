@@ -26,6 +26,8 @@
 
       <!-- Atmospheric screen feedback layers -->
       <div id="vignette-damage" class="screen-fx" aria-hidden="true"></div>
+      <div id="damage-arc" class="damage-arc" aria-hidden="true"></div>
+      <div id="vignette-lowhp" class="screen-fx" aria-hidden="true"></div>
       <div id="vignette-heal" class="screen-fx" aria-hidden="true"></div>
       <div id="flash-nuke" class="screen-fx" aria-hidden="true"></div>
       <div id="vignette-base" class="screen-fx" aria-hidden="true"></div>
@@ -82,6 +84,7 @@
             <button type="button" id="btn-open-coop" class="m-btn">CO-OP</button>
             <button type="button" id="btn-open-settings" class="m-btn">SETTINGS</button>
             <button type="button" id="btn-open-records" class="m-btn">RECORDS</button>
+            <button type="button" id="btn-open-credits" class="m-btn">CREDITS</button>
           </nav>
 
           <section class="menu-config" aria-label="Deployment options">
@@ -165,6 +168,7 @@
 
         <!-- Bottom Center: Interact Prompt & Reload -->
         <div class="hud-bc">
+          <div id="sound-captions" class="sound-captions hidden" aria-live="polite"></div>
           <div id="interact-prompt" class="interact-prompt hidden">
             <kbd id="interact-key">E</kbd>
             <div class="interact-body">
@@ -266,8 +270,12 @@
             <input type="range" id="set-master" min="0" max="1" step="0.05" value="0.78" />
           </div>
           <div class="field">
-            <label for="set-sfx">SFX Volume <span id="val-sfx" class="field-val">85%</span></label>
+            <label for="set-sfx">Combat / SFX <span id="val-sfx" class="field-val">85%</span></label>
             <input type="range" id="set-sfx" min="0" max="1" step="0.05" value="0.85" />
+          </div>
+          <div class="field">
+            <label for="set-creature">Creature Volume <span id="val-creature" class="field-val">85%</span></label>
+            <input type="range" id="set-creature" min="0" max="1" step="0.05" value="0.85" />
           </div>
           <div class="field">
             <label for="set-music">Ambience / Drone <span id="val-music" class="field-val">45%</span></label>
@@ -317,11 +325,22 @@
               <option value="modern">Modern Crisp (Native Res)</option>
             </select>
           </div>
+          <div class="field">
+            <label for="set-brightness">Brightness <span id="val-brightness" class="field-val">100%</span></label>
+            <input type="range" id="set-brightness" min="0.65" max="1.45" step="0.05" value="1.0" />
+          </div>
+          <div class="field">
+            <label for="set-touch-sens">Touch Sensitivity <span id="val-touch-sens" class="field-val">1.0</span></label>
+            <input type="range" id="set-touch-sens" min="0.5" max="2.0" step="0.1" value="1.0" />
+          </div>
           <div class="toggle-row">
             <label><input type="checkbox" id="set-mute" /> Mute All Audio</label>
             <label><input type="checkbox" id="set-invert" /> Invert Mouse Y</label>
             <label><input type="checkbox" id="set-crosshair" checked /> Dynamic Crosshair</label>
             <label><input type="checkbox" id="set-reduced" /> Reduced Motion</label>
+            <label><input type="checkbox" id="set-reduced-flash" /> Reduced Flashing</label>
+            <label><input type="checkbox" id="set-audio-reduced" /> Reduced Audio Intensity</label>
+            <label><input type="checkbox" id="set-captions" /> Directional Sound Captions</label>
           </div>
         </div>
         <div class="dialog-foot">
@@ -367,14 +386,31 @@
           <form method="dialog"><button type="submit" class="btn-secondary">DONE</button></form>
         </div>
       </dialog>
-      <!-- MATURE 18+ CONTENT WARNING (one-time, clinical, zero-blocker once accepted) -->
+      <!-- NATIVE DIALOG: CREDITS -->
+      <dialog id="credits-dialog" class="game-dialog" closedby="any" aria-labelledby="credits-title">
+        <div class="dialog-head">
+          <h1 id="credits-title">CREDITS</h1>
+          <form method="dialog"><button type="submit" class="btn-close" aria-label="Close credits">×</button></form>
+        </div>
+        <div class="credits-body">
+          <p><strong>NACHT ZERO</strong> — <strong>MADE BY KAMIL</strong></p>
+          <p>3D Engine &amp; Physics: Three.js (MIT), Rapier3D (Apache-2.0), Yuka (MIT), Postprocessing (MIT).</p>
+          <p>Spatial Audio: Google Resonance Audio (Apache-2.0), Web Audio HRTF, Oculus Audio Pack 01 (CC BY 4.0), verified CC0 Foley &amp; Weapon libraries.</p>
+          <p>Environment &amp; Character Assets: Original Blender 4.2.9 LTS kits (CC0), Poly Haven (CC0 1.0), Grab3D Military Operator (CC0 1.0), Quaternius (CC0 1.0), Rotopoly Sewers (Free), zees-games/fc-weapons (CC0 / CC BY 4.0).</p>
+          <p class="credits-note">No copyrighted commercial game assets used. Full provenance in repository manifests.</p>
+        </div>
+        <div class="dialog-foot">
+          <form method="dialog"><button type="submit" class="btn-secondary">CLOSE</button></form>
+        </div>
+      </dialog>
+      <!-- MATURE 18+ CONTENT WARNING (exact OVERLORD designation) -->
       <dialog id="mature-dialog" class="game-dialog" aria-labelledby="mature-title">
         <div class="dialog-head">
-          <h1 id="mature-title">CONTENT ADVISORY · 18+</h1>
+          <h1 id="mature-title">MATURE CONTENT — 18+</h1>
         </div>
-        <div style="font-size:0.86rem;line-height:1.5;opacity:0.9;display:grid;gap:0.65rem;">
-          <p style="margin:0;"><strong>NACHT ZERO</strong> contains fictional adult survival horror: grotesque biological entities, body horror, blood, flashing emergency lights, and oppressive spatial audio.</p>
-          <p style="margin:0;opacity:0.75;">You can adjust <strong>Horror Intensity</strong> or enable <strong>Reduced Motion</strong> anytime in Settings.</p>
+        <div style="font-size:0.86rem;line-height:1.5;opacity:0.92;display:grid;gap:0.65rem;">
+          <p style="margin:0;"><strong>NACHT ZERO</strong> contains intense psychological horror, fictional graphic violence, disturbing imagery, blood, sudden scares and unsettling audio. Intended for mature audiences.</p>
+          <p style="margin:0;opacity:0.72;">This is an intended audience designation, not an official age certification.</p>
         </div>
         <div class="dialog-foot" style="display:flex;gap:0.5rem;flex-wrap:wrap;justify-content:flex-end;">
           <button type="button" id="btn-mature-reduced" class="btn-secondary">ENTER · REDUCED</button>

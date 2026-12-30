@@ -5,6 +5,8 @@ import { RenderPipeline } from '../render/RenderPipeline';
 import { bindHeightFogToObject, installHeightFogShaderPatch, updateHeightFogUniforms } from '../render/HeightFogShader';
 import { updateOrganicUniforms } from '../render/OrganicShader';
 import { computeCrawlerClingOffset, isEntityInPlayerGaze } from '../horror/NightmareEntities';
+import { WatchingFacility } from '../horror/WatchingFacility';
+import { batchStaticWorldMeshes, setSubtreeMatrixAutoSkip, type StaticBatchResult } from '../world/StaticBatcher';
 import { LightningSystem } from '../render/LightningSystem';
 import { TouchControls } from '../ui/TouchControls';
 import {
@@ -40,9 +42,11 @@ import {
   decodeZombieState,
   encodeArchetype,
   encodeZombieState,
+  getSquadSpawnOffset,
   isSquadWiped,
   pickNearestAliveTarget,
   round2,
+  shouldShowRemoteAvatar,
   type PlayerLifeState,
   type ZombieNetState,
 } from '../net/CoopProtocol';
@@ -51,7 +55,15 @@ import { createRealisticGrenadeGroup, disposeGrenadeAssets } from './GrenadeMode
 import { HorrorDirector, type HorrorEventKind } from './HorrorDirector';
 import { AutoQualityGovernor, computeBudgetPixelRatio, resolveEffectiveTier, type ResolvedTier } from './AutoQuality';
 import { FramePacer } from './FramePacer';
-import { updateZombieAnimController } from './ZombieAnimController';
+import { shouldTickZombieMixer, updateZombieAnimController } from './ZombieAnimController';
+import {
+  classifyHitZone,
+  computeDirectionalHitAngle,
+  computeImpactReaction,
+  computePlayerTraumaState,
+  WEAPON_HANDLING,
+  type HitZone,
+} from './CombatFeel';
 import { ParticleSystem } from './ParticleSystem';
 import { PhysicsWorld } from './PhysicsWorld';
 import { recordLeaderboardEntry } from './storage';
@@ -71,9 +83,10 @@ import type {
 } from './types';
 import { buildWeaponModel, type BuiltWeaponModel } from './WeaponModels';
 import { assetLibrary } from './AssetLibrary';
-import { createZombieRig, playZombieAnim, sampleVaultPose, type ZombieRig } from './ZombieModels';
+import { createZombieRig, markRigSkeletonsDirty, playZombieAnim, sampleVaultPose, setRigHitFlash, type ZombieRig } from './ZombieModels';
 import { buildMap, type BuiltMap, type BuiltWindow } from '../world/MapBuilder';
 import { MAPS, resolveSurfaceAt, type MapBlueprint } from '../world/MapData';
+import { resolveZoneLighting } from '../world/ZoneLighting';
 import { FlowFieldPathfinder, type FlowDirection } from '../world/Pathfinder';
 import { TextureFactory } from '../world/TextureFactory';
 
@@ -107,10 +120,21 @@ interface ZombieEntity {
   vaultPitch: number;
   vaultRoll: number;
   vaultScaleY: number;
-  vaultUndo: { bone: THREE.Object3D; dx: number }[];
+  vaultUndo: { bone: THREE.Object3D; dx: number; dy?: number; dz?: number }[];
   flankBias: number;
   knockVX: number;
   knockVZ: number;
+  impactTimer?: number;
+  impactDuration?: number;
+  impactSpineX?: number;
+  impactSpineZ?: number;
+  impactHeadX?: number;
+  impactHeadY?: number;
+  staggerTimer?: number;
+  collapsePitch?: number;
+  collapseRoll?: number;
+  collapseYawDelta?: number;
+  lastHitZone?: HitZone;
   netTargetX?: number;
   netTargetY?: number;
   netTargetZ?: number;
@@ -242,15 +266,45 @@ export class GameEngine {
   private lightning!: LightningSystem;
   private lightningFlash = 0;
   private readonly horrorDirector = new HorrorDirector();
+  private watchingFacility: WatchingFacility | null = null;
+  private staticBatch: StaticBatchResult | null = null;
+  private pooledMapLights: THREE.PointLight[] = [];
+  private virtualMapLights: { light: THREE.PointLight; wx: number; wy: number; wz: number; score: number }[] = [];
+  private readonly tmpLightPos = new THREE.Vector3();
+  private dormantRig: ZombieRig | null = null;
+  private dormantHeadBone: THREE.Object3D | null = null;
+  private readonly dormantPos = { x: -3.2, z: -4.2, yaw: 0.48 };
+  private roomVisits = new Map<string, number>();
+  private visitedZones = new Set<string>(['bay']);
+  private readonly tmpFrustum = new THREE.Frustum();
+  private readonly tmpProjMat = new THREE.Matrix4();
+  private readonly tmpVisVec = new THREE.Vector3();
+  private readonly tmpSphere = new THREE.Sphere(new THREE.Vector3(), 1.65);
+  private lastZoneId = 'bay';
+  private lastYaw = 0;
+  private lookStillSec = 0;
+  private peripheralAnchor = { x: 0, z: 0, ry: 0, backX: 0, backZ: 0, active: false };
   private apparitionRig: ZombieRig | null = null;
   private apparitionSlots = [
-    { x: 0, z: 13.6, ry: Math.PI },       // Outside South breach window
-    { x: -13.6, z: 2.0, ry: Math.PI / 2 }, // Outside West breach window
-    { x: 13.6, z: 2.0, ry: -Math.PI / 2 }, // Outside East breach window
-    { x: 0.1, z: -15.35, ry: 0 },          // Standing eerily inside open Containment Boxcar doorway!
+    { x: 0, z: 13.6, ry: Math.PI },         // Outside South breach window
+    { x: -13.6, z: 2.0, ry: Math.PI / 2 },  // Outside West breach window
+    { x: 13.6, z: 2.0, ry: -Math.PI / 2 },  // Outside East breach window
+    { x: 0.1, z: -15.35, ry: 0 },           // Standing eerily inside open Containment Boxcar doorway!
+    { x: -27.0, z: -14.2, ry: Math.PI },    // Lurking inside crimson-lit Cistern Basin dead-end
+    { x: 27.0, z: -30.5, ry: 0 },           // Looming behind Bio-Containment 04 cryo pod
   ];
   private devFlashlightEnabled = true;
+  private devEnemyFree = false;
+  private lastZoneLightId = '';
+  private readonly tmpZoneCol = new THREE.Color();
+  private readonly tmpZoneSky = new THREE.Color();
+  private readonly tmpZoneGnd = new THREE.Color();
+  private readonly tmpZoneFlash = new THREE.Color();
+  private devGodMode = false;
+  private devSilenceOverride: number | null = null;
+  private devFreezeEnemies = false;
   private devFogEnabled = true;
+  private devNeutralLight = false;
   private devFrameCount = 0;
   private readonly autoQuality = new AutoQualityGovernor();
   private effectiveTier: ResolvedTier = 'medium';
@@ -326,6 +380,9 @@ export class GameEngine {
   private powerDip = 0;
   private nextBrownoutAt = 28;
   private damageAlpha = 0;
+  private damageHitAngle = 0;
+  private lowHpVignette = 0;
+  private readonly traumaState = { lowHpPressure: 0, breathFreq: 1.65, swayAmp: 1.0, vignetteOpacity: 0 };
   private healPulse = 0;
   private nukeFlash = 0;
   private reviveTimer = 0;
@@ -350,7 +407,19 @@ export class GameEngine {
   private muzzleTimer = 0;
   private recoilPitch = 0;
   private recoilYaw = 0;
+  private recoilRoll = 0;
   private recoilKickZ = 0;
+  private burstShotCount = 0;
+  private lastImpactSummary: {
+    weapon: WeaponId;
+    zone: HitZone | 'env' | 'none';
+    surface?: SurfaceType;
+    attackInterrupted?: boolean;
+    staggerSec?: number;
+    indoors: boolean;
+    flashIntensity: number;
+    reducedFx: boolean;
+  } | null = null;
   private reloadTimer = 0;
   private reloadDuration = 1;
   private reloadStage = 0;
@@ -461,15 +530,15 @@ export class GameEngine {
     this.camera.add(this.weaponMount);
     this.muzzleLight.position.set(0.2, -0.1, -0.9);
     this.camera.add(this.muzzleLight);
-    // Cinematic warm-dirty halogen tactical flashlight (soft penumbra, zero blown-out white sticker!)
-    const headlamp = new THREE.SpotLight(0xebd8b8, 9.5, 24, 0.56, 0.98, 1.75);
+    // Cinematic warm-dirty halogen tactical flashlight (soft wide falloff, shoulder-mounted to avoid chest blowout!)
+    const headlamp = new THREE.SpotLight(0xe6d2b2, 6.8, 25, 0.62, 0.98, 1.45);
     headlamp.shadow.mapSize.set(512, 512);
-    headlamp.shadow.camera.near = 0.5;
-    headlamp.shadow.camera.far = 24;
+    headlamp.shadow.camera.near = 0.4;
+    headlamp.shadow.camera.far = 25;
     headlamp.shadow.bias = -0.0005;
     headlamp.shadow.normalBias = 0.03;
-    // Positioned ahead of the first-person viewmodel so it illuminates the bunker/enemies without blowing out the gun/hands!
-    headlamp.position.set(0.12, -0.06, -0.78);
+    // Shoulder/weapon-offset so close-up enemies never get a point-blank white hotspot
+    headlamp.position.set(0.14, -0.04, -0.18);
     headlamp.target.position.set(0, -0.14, -11);
     this.headlamp = headlamp;
     this.camera.add(headlamp);
@@ -512,7 +581,7 @@ export class GameEngine {
       onMessage: (msg, fromId) => this.handleCoopMessage(msg, fromId),
       onPeerJoin: (peerId) => {
         if (this.coop.role === 'host') {
-          this.coop.sendTo(peerId, this.buildWelcomeMessage());
+          this.coop.sendTo(peerId, this.buildWelcomeMessage(peerId));
         }
       },
       onPeerLeave: (id) => {
@@ -546,6 +615,25 @@ export class GameEngine {
       },
       onReload: () => this.triggerReload(),
       onInteract: () => this.pendingInteractAction?.(),
+      onGrenade: () => this.throwGrenade(),
+      onHeal: () => this.useMedkit(),
+      onKnife: () => this.performKnife(),
+      onSwap: () => {
+        if (this.inventory.length > 1) {
+          this.activeSlot = this.activeSlot === 0 ? 1 : 0;
+          this.reloadTimer = 0;
+          this.equipViewModel();
+          this.audio.playWeaponSwitch(this.activeWeapon!.defId);
+        }
+      },
+      onCrouch: (active) => {
+        if (active) this.keys.add('KeyC');
+        else this.keys.delete('KeyC');
+      },
+      onSprint: (active) => {
+        if (active) this.keys.add('ShiftLeft');
+        else this.keys.delete('ShiftLeft');
+      },
       onInteractHold: (active) => {
         this.touchInteractHeld = active;
       },
@@ -557,6 +645,8 @@ export class GameEngine {
       },
     });
     this.applyGraphicsSettings();
+    this.touchControls.setSensitivity(settings.touchSensitivity ?? 1.0);
+    this.container.style.filter = `brightness(${settings.brightness ?? 1.0})`;
     this.audio.setVolumes(
       settings.masterVolume,
       settings.sfxVolume,
@@ -565,6 +655,11 @@ export class GameEngine {
       settings.uiVolume,
       settings.muted
     );
+    this.audio.setAudioPreferences({
+      creatureVolume: settings.creatureVolume ?? 0.85,
+      reducedIntensity: Boolean(settings.audioReducedIntensity),
+      directionalCaptions: Boolean(settings.directionalCaptions),
+    });
     this.loadMap(settings.mapId);
     // Preload real CC0 Quaternius rigged zombies & sculpted GLB weapon models in background
     assetLibrary.preload().then(() => {
@@ -582,6 +677,10 @@ export class GameEngine {
 
   public setCoopStatusListener(fn: (status: string, code: string | null, isActive: boolean) => void): void {
     this.onCoopStatus = fn;
+  }
+
+  public setSoundCaptionListener(fn: (text: string) => void): void {
+    this.audio.setCaptionHandler((text) => fn(text));
   }
 
   public hostCoop(): void {
@@ -777,13 +876,13 @@ export class GameEngine {
     return out;
   }
 
-  private buildWelcomeMessage(): CoopMessage {
+  private buildWelcomeMessage(forPeerId?: string): CoopMessage {
     const openDoors = this.builtMap ? this.builtMap.doors.filter((d) => d.opened).map((d) => d.spec.id) : [];
     const windowBoards: Record<string, number> = {};
     if (this.builtMap) {
       for (const w of this.builtMap.windows) windowBoards[w.spec.id] = w.boardCount;
     }
-    return {
+    const msg: Extract<CoopMessage, { type: 'welcome' }> = {
       type: 'welcome',
       mapId: this.currentMapId,
       difficulty: this.settings.difficulty,
@@ -795,6 +894,8 @@ export class GameEngine {
       activeZombies: this.serializeZombies(),
       started: this.phase === 'playing' || this.phase === 'reviving' || this.phase === 'paused',
     };
+    if (forPeerId) msg.slot = this.coop.getSlotForPeer(forPeerId);
+    return msg;
   }
 
   private applyZombieSnapshot(list: ZombieNetState[]): void {
@@ -881,6 +982,9 @@ export class GameEngine {
         this.settings.mapId = msg.mapId;
         this.settings.difficulty = msg.difficulty;
         if (msg.started) {
+          this.coop.applyAssignedSlots(undefined, msg.slot);
+          // Keep extended 25s watchdog active until first valid gameplay snapshot/readiness arrives from host!
+          this.coop.setHostLoading(true);
           this.startNewGame(msg.mapId, true);
           this.round = msg.round;
           this.isHoundRound = msg.round % 5 === 0;
@@ -920,10 +1024,16 @@ export class GameEngine {
         if (this.coop.role !== 'client') return;
         this.settings.mapId = msg.mapId;
         this.settings.difficulty = msg.difficulty;
+        this.coop.applyAssignedSlots(msg.spawnSlots);
+        // NZ-007D: Keep extended 25s watchdog active until confirmed host readiness (`round`, `pose`, or `zsnap`)!
+        this.coop.setHostLoading(true);
         this.startNewGame(msg.mapId, true);
         return;
       }
       case 'pose': {
+        if (this.coop.role === 'client' && fromId === this.coop.hostPeerId && this.phase === 'playing' && this.coop.isHostLoading()) {
+          this.coop.setHostLoading(false);
+        }
         const av = this.getOrCreateRemoteAvatar(msg.id || fromId);
         av.targetX = msg.x;
         av.targetY = msg.y;
@@ -933,7 +1043,7 @@ export class GameEngine {
         av.weaponId = msg.weaponId;
         av.state = msg.state;
         av.lastSeen = performance.now();
-        av.group.visible = msg.state !== 'dead';
+        av.group.visible = shouldShowRemoteAvatar(msg.state, Math.hypot(av.group.position.x - this.px, av.group.position.z - this.pz));
         return;
       }
       case 'shot': {
@@ -966,6 +1076,7 @@ export class GameEngine {
       }
       case 'zsnap': {
         if (this.coop.role !== 'client') return;
+        if (this.coop.isHostLoading()) this.coop.setHostLoading(false);
         if (msg.seq <= this.lastZSnapSeq) return;
         this.lastZSnapSeq = msg.seq;
         this.round = msg.round;
@@ -1111,6 +1222,7 @@ export class GameEngine {
       }
       case 'round': {
         if (this.coop.role === 'client') {
+          if (this.coop.isHostLoading()) this.coop.setHostLoading(false);
           this.zombiesToSpawn = msg.zombiesToSpawn;
           this.startRound(msg.round, true);
         }
@@ -1204,6 +1316,10 @@ export class GameEngine {
       av.group.position.y = THREE.MathUtils.lerp(av.group.position.y, targetY, lerpK);
       av.group.position.z = THREE.MathUtils.lerp(prevZ, av.targetZ, lerpK);
       av.group.rotation.y = av.targetYaw;
+      // Hide teammate ONLY inside local FPS near-camera bubble (< 0.85m) so distant teammates stay 100% visible!
+      const distToCam = Math.hypot(av.group.position.x - this.px, av.group.position.z - this.pz);
+      av.group.visible = shouldShowRemoteAvatar(av.state, distToCam);
+      if (!av.group.visible) continue;
       av.group.updateMatrixWorld(true);
 
       // Sync teammate's visible held weapon model (skip duplicate FP floating arms!)
@@ -1350,6 +1466,28 @@ export class GameEngine {
           if (pitch !== undefined) this.pitch = pitch;
           this.camera.position.set(this.px, this.eyeHeight, this.pz);
           this.camera.rotation.set(this.pitch, this.yaw, 0);
+          if (this.builtMap) {
+            const westOpen = this.builtMap.doors.some((d) => d.spec.id === 'depot_west_gate' && d.opened);
+            const eastOpen = this.builtMap.doors.some((d) => d.spec.id === 'depot_east_gate' && d.opened);
+            this.builtMap.updateDetail(
+              0,
+              this.worldTime,
+              this.powerOn,
+              this.fogBlend,
+              this.powerDip,
+              null,
+              false,
+              this.horrorDirector.state.blackout,
+              this.horrorDirector.state.chainImpulse,
+              this.horrorDirector.state.curtainGust,
+              this.px,
+              this.pz,
+              westOpen || eastOpen,
+              westOpen,
+              eastOpen,
+              this.getCurrentZoneId()
+            );
+          }
           this.needsStaticRender = true;
         },
         openAllDoors: () => {
@@ -1360,6 +1498,128 @@ export class GameEngine {
             if (d.spec.kind === 'debris') d.mesh.visible = false;
           }
           this.refreshDoorPathfinding();
+        },
+        closeAllDoors: () => {
+          for (const d of this.builtMap.doors) {
+            d.opened = false;
+            d.openProgress = 0;
+            d.mesh.position.y = d.baseY;
+            d.mesh.visible = true;
+          }
+          this.refreshDoorPathfinding();
+        },
+        setCameraYawPitch: (yaw: number, pitch = -0.04) => {
+          this.yaw = yaw;
+          this.pitch = pitch;
+          this.camera.rotation.set(this.pitch, this.yaw, 0);
+          this.needsStaticRender = true;
+        },
+        getVisibilityState: () => {
+          const vis: Record<string, boolean> = {};
+          this.scene.traverse((o) => {
+            if (o.name === 'nz_bay_props' || o.name === 'nz_yard_props' || o.name === 'nz_exp_sewers' || o.name === 'nz_exp_scifi') {
+              vis[o.name] = o.visible;
+            }
+          });
+          return vis;
+        },
+        profileScene: () => {
+          this.camera.updateMatrixWorld(true);
+          this.scene.updateMatrixWorld(true);
+          const projScreen = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+          const frustum = new THREE.Frustum().setFromProjectionMatrix(projScreen);
+          const box = new THREE.Box3();
+          const sphere = new THREE.Sphere();
+          const groups = new Map<string, { label: string; group: string; calls: number; tris: number; instances: number; castShadow: number; transparent: number }>();
+          let totalVisibleCalls = 0;
+          let totalVisibleTris = 0;
+          let totalShadowTris = 0;
+          let transparentCount = 0;
+          const isEffVisible = (o: THREE.Object3D): boolean => {
+            let cur: THREE.Object3D | null = o;
+            while (cur) { if (!cur.visible) return false; cur = cur.parent; }
+            return true;
+          };
+          const bucketOf = (o: THREE.Object3D): string => {
+            let cur: THREE.Object3D | null = o;
+            while (cur) {
+              if (cur.name === 'nz_bay_props' || cur.name === 'nz_yard_props' || cur.name === 'nz_exp_sewers' || cur.name === 'nz_exp_scifi' || cur.name === 'nz_map_expansion') return cur.name;
+              cur = cur.parent;
+            }
+            return 'root_or_entity';
+          };
+          const nameOf = (o: THREE.Object3D): string => {
+            let cur: THREE.Object3D | null = o;
+            while (cur) {
+              if (cur.name && (cur.name.startsWith('prop:') || cur.name.startsWith('inst:') || cur.name.startsWith('exp:'))) return cur.name;
+              cur = cur.parent;
+            }
+            const m = o as THREE.Mesh;
+            const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+            return `${o.name || o.type}:${mat?.name || mat?.type || 'mat'}`;
+          };
+          this.scene.traverse((o) => {
+            if (!(o instanceof THREE.Mesh) || !isEffVisible(o)) return;
+            const geo = o.geometry;
+            if (!geo?.attributes?.position) return;
+            const baseTris = geo.index ? Math.floor(geo.index.count / 3) : Math.floor(geo.attributes.position.count / 3);
+            const count = o instanceof THREE.InstancedMesh ? o.count : 1;
+            const tris = baseTris * count;
+            if (o.castShadow) totalShadowTris += tris;
+            let inFrustum = true;
+            if (o.frustumCulled) {
+              if (!geo.boundingSphere) geo.computeBoundingSphere();
+              if (o instanceof THREE.InstancedMesh) {
+                if (!o.boundingSphere) o.computeBoundingSphere();
+                if (o.boundingSphere) {
+                  sphere.copy(o.boundingSphere).applyMatrix4(o.matrixWorld);
+                  inFrustum = frustum.intersectsSphere(sphere);
+                }
+              } else if (geo.boundingSphere) {
+                sphere.copy(geo.boundingSphere).applyMatrix4(o.matrixWorld);
+                inFrustum = frustum.intersectsSphere(sphere);
+              } else {
+                box.setFromObject(o);
+                inFrustum = frustum.intersectsBox(box);
+              }
+            }
+            if (!inFrustum) return;
+            const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+            const isTrans = Boolean(mat && (mat as THREE.Material).transparent);
+            if (isTrans) transparentCount++;
+            totalVisibleCalls++;
+            totalVisibleTris += tris;
+            const label = nameOf(o);
+            const grp = bucketOf(o);
+            const key = `${grp}|${label}`;
+            const cur = groups.get(key) ?? { label, group: grp, calls: 0, tris: 0, instances: 0, castShadow: 0, transparent: 0 };
+            cur.calls++;
+            cur.tris += tris;
+            cur.instances += count;
+            if (o.castShadow) cur.castShadow++;
+            if (isTrans) cur.transparent++;
+            groups.set(key, cur);
+          });
+          const top = Array.from(groups.values()).sort((a, b) => b.tris - a.tris).slice(0, 20);
+          const byGroup: Record<string, { calls: number; tris: number }> = {};
+          for (const g of groups.values()) {
+            const bg = byGroup[g.group] ?? { calls: 0, tris: 0 };
+            bg.calls += g.calls;
+            bg.tris += g.tris;
+            byGroup[g.group] = bg;
+          }
+          return {
+            effectiveTier: this.effectiveTier,
+            shadowMapEnabled: this.renderer.shadowMap.enabled,
+            lastRenderCalls: this.pipeline.lastRenderCalls,
+            lastTriangles: this.pipeline.lastTriangles,
+            totalVisibleCalls,
+            totalVisibleTris,
+            totalShadowTris,
+            transparentCount,
+            byGroup,
+            top,
+          };
         },
         setRound: (n: number) => this.startRound(Math.max(1, Math.floor(n))),
         setPower: (on: boolean) => {
@@ -1379,40 +1639,363 @@ export class GameEngine {
         setPostFx: (on: boolean) => {
           this.pipeline.setPostFxBypass(!on);
         },
-        spawn: (archetype: ZombieArchetype, x?: number, z?: number) => {
+        spawn: (archetype: ZombieArchetype, x?: number, z?: number, overrideKey?: string, freezeYaw?: number) => {
           this.spawnZombie();
           const last = this.zombies[this.zombies.length - 1];
           if (last) {
-            if (last.archetype !== archetype) {
+            if (last.archetype !== archetype || overrideKey) {
               this.disposeZombieRig(last);
               last.archetype = archetype;
-              last.rig = createZombieRig(archetype, this.currentMapId);
+              last.rig = createZombieRig(archetype, this.currentMapId, overrideKey);
               this.scene.add(last.rig.root);
             }
             if (x !== undefined && z !== undefined) {
               last.x = x; last.z = z; last.y = 0;
               last.state = 'chasing';
               last.windowRef = null;
+              if (freezeYaw !== undefined) last.yaw = freezeYaw;
               last.rig.root.position.set(x, 0, z);
+              last.rig.root.rotation.set(0, last.yaw, 0);
             }
           }
         },
-        triggerEvent: (kind: HorrorEventKind, slotIndex?: number) => {
-          this.horrorDirector.trigger(kind, this.getHorrorCallbacks(), this.apparitionSlots.length, slotIndex);
+        rendererName: () => {
+          const gl = this.renderer.getContext();
+          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+          return dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
         },
+        enemyCount: () => this.zombies.length,
+        triggerEvent: (kind: HorrorEventKind, slotIndex?: number) => {
+          this.horrorDirector.trigger(kind, this.getHorrorCallbacks(), this.apparitionSlots.length, slotIndex, this.getCurrentZoneId());
+        },
+        horrorLog: () => ({
+          log: [...this.horrorDirector.eventLog],
+          cooldowns: this.horrorDirector.getCooldownSnapshot(),
+          autonomousScheduledCount: this.horrorDirector.autonomousScheduledCount,
+          state: { ...this.horrorDirector.state },
+        }),
+        setDirectorDelay: (sec: number) => {
+          this.horrorDirector.reset(sec);
+        },
+        isPointVisible: (x: number, y: number, z: number) => this.isWorldPointVisible(x, y, z),
+        watchingStats: () => this.watchingFacility?.getDiagnostics() ?? null,
         listEvents: () => HorrorDirector.listEvents(),
         startExtinction: () => this.startExtinction(),
+        restartGame: () => {
+          this.returnToMenu();
+          this.startNewGame();
+        },
         triggerPowerSeq: () => this.beginPowerSequence(),
         getZone: () => this.getCurrentZoneId(),
         getPos: () => ({ x: Math.round(this.px * 100) / 100, y: Math.round(this.py * 100) / 100, z: Math.round(this.pz * 100) / 100 }),
         expansionStats: () => this.builtMap?.getExpansionDiagnostics() ?? null,
+        anatomyStats: () => this.builtMap?.getAnatomyDiagnostics() ?? null,
+        forceVisit: (zoneId: string, count: number) => this.builtMap?.forceAnatomyVisit(zoneId, count),
+        setEnemyFree: (on: boolean) => {
+          this.devEnemyFree = on;
+          if (on) {
+            for (const z of this.zombies) this.disposeZombieRig(z);
+            this.zombies = [];
+          }
+        },
+        setGodMode: (on: boolean) => {
+          this.devGodMode = on;
+          if (on) this.health = this.maxHealth;
+        },
+        setFreezeEnemies: (on: boolean) => {
+          this.devFreezeEnemies = on;
+        },
+        setGraftsEnabled: (on: boolean) => {
+          assetLibrary.graftsEnabled = on;
+        },
+        setNeutralLight: (on: boolean) => {
+          this.devNeutralLight = on;
+          this.devFogEnabled = !on;
+          if (this.scene.fog instanceof THREE.FogExp2 && on) this.scene.fog.density = 0;
+          this.groundFogGroup.visible = !on;
+          if (this.ambientLight) this.ambientLight.intensity = on ? 1.65 : 0.35;
+          if (this.hemiLight) this.hemiLight.intensity = on ? 1.35 : 0.32;
+          if (this.headlamp && on) this.headlamp.intensity = 0;
+        },
+        triggerAnimDemo: (mode: 'hit' | 'death' | 'attack' | 'vault') => {
+          const z = this.zombies[this.zombies.length - 1];
+          if (!z) return;
+          if (mode === 'hit') {
+            z.hitFlash = 0.35;
+            this.audio.playZombieHurt(z.archetype, { x: z.x, y: 1.4, z: z.z });
+            if (z.rig.isGlb) playZombieAnim(z.rig, 'hit');
+          } else if (mode === 'attack') {
+            z.attackTimer = 0.92;
+            this.audio.playZombieAttack(z.archetype, { x: z.x, y: 1.4, z: z.z });
+            if (z.rig.isGlb) playZombieAnim(z.rig, 'attack');
+          } else if (mode === 'death') {
+            z.state = 'dying';
+            z.deathTimer = 1.8;
+            this.audio.playZombieDeath(z.archetype, { x: z.x, y: 1.1, z: z.z });
+            if (z.rig.isGlb) playZombieAnim(z.rig, 'death');
+          } else if (mode === 'vault') {
+            const win = this.builtMap.windows[0];
+            if (win) {
+              z.windowRef = win;
+              z.state = 'vaulting';
+              z.vaultProgress = 0.05;
+              z.vaultStartX = win.spec.x - win.spec.dirX * 0.85;
+              z.vaultStartZ = win.spec.z - win.spec.dirZ * 0.85;
+              z.x = z.vaultStartX;
+              z.z = z.vaultStartZ;
+              z.y = 0;
+              z.yaw = Math.atan2(win.spec.dirX, win.spec.dirZ);
+              this.audio.playZombieGroan(3.0, 0, z.archetype === 'hound', z.archetype, { x: z.x, y: 1.3, z: z.z });
+            }
+          }
+        },
+        getAmbienceState: () => this.audio.getExpansionAmbienceState(),
         diagnostics: () => assetLibrary.getDiagnostics(),
-        stats: () => ({
-          calls: this.pipeline.lastRenderCalls || this.renderer.info.render.calls,
-          tris: this.pipeline.lastTriangles || this.renderer.info.render.triangles,
-          geometries: this.renderer.info.memory.geometries,
-          textures: this.renderer.info.memory.textures,
-          programs: this.renderer.info.programs?.length ?? 0,
+        stats: () => {
+          const buf = new THREE.Vector2();
+          this.renderer.getDrawingBufferSize(buf);
+          let activeLights = 0;
+          this.scene.traverse((o) => { if (o instanceof THREE.PointLight && o.visible) activeLights++; });
+          return {
+            calls: this.pipeline.lastRenderCalls || this.renderer.info.render.calls,
+            tris: this.pipeline.lastTriangles || this.renderer.info.render.triangles,
+            geometries: this.renderer.info.memory.geometries,
+            textures: this.renderer.info.memory.textures,
+            programs: this.renderer.info.programs?.length ?? 0,
+            internalWidth: buf.x,
+            internalHeight: buf.y,
+            pixelRatio: this.renderer.getPixelRatio(),
+            activePointLights: activeLights,
+          };
+        },
+        coopState: () => ({
+          role: this.coop.role,
+          roomCode: this.coop.roomCode,
+          connectedCount: this.coop.connectedCount,
+          phase: this.phase,
+          zombies: this.zombies.length,
+          lastZSnapSeq: this.lastZSnapSeq,
+          zsnapSeq: this.zsnapSeq,
+          hostLoading: this.coop.isHostLoading(),
+          watchdogTimeoutMs: this.coop.getActiveWatchdogTimeoutMs(),
+          spawnSlot: this.coop.getSpawnSlotIndex(),
+          playerPos: { x: round2(this.px), y: round2(this.py), z: round2(this.pz) },
+          remoteAvatars: Array.from(this.remoteAvatars.entries()).map(([id, av]) => ({
+            id,
+            x: round2(av.group.position.x),
+            z: round2(av.group.position.z),
+            dist: round2(Math.hypot(av.group.position.x - this.px, av.group.position.z - this.pz)),
+            visible: av.group.visible,
+            state: av.state,
+          })),
+        }),
+        enemySnapshot: () => this.zombies.map((z) => ({
+          id: z.id,
+          archetype: z.archetype,
+          state: z.state,
+          x: round2(z.x),
+          z: round2(z.z),
+          hp: Math.round(z.hp),
+          maxHp: Math.round(z.maxHp),
+        })),
+        damageEnemy: (id: number, dmg: number, headshot = false) => {
+          const z = this.zombies.find((e) => e.id === id);
+          if (!z || z.state === 'dying') return { ok: false, killed: false };
+          const killed = this.damageZombie(z, dmg, headshot, false, this.coop.localId);
+          if (killed && this.coop.role === 'host') {
+            this.coop.broadcast({
+              type: 'zdie',
+              zombieId: z.id,
+              killerId: this.coop.localId,
+              headshot,
+              isKnife: false,
+              x: round2(z.x),
+              y: round2(z.y),
+              z: round2(z.z),
+            });
+          }
+          return { ok: true, killed, hp: Math.round(z.hp), state: z.state };
+        },
+        setVisualStyle: (style: 'ps2' | 'modern') => {
+          this.settings.visualStyle = style;
+          this.applyGraphicsSettings();
+          this.pipeline.configure(this.effectiveTier, style);
+          this.pipeline.setSize(
+            Math.max(1, this.container.clientWidth || window.innerWidth || 1280),
+            Math.max(1, this.container.clientHeight || window.innerHeight || 720)
+          );
+        },
+        setWeapon: (id: WeaponId) => {
+          if (!WEAPONS[id]) return false;
+          this.giveWeapon(id);
+          return this.activeWeapon?.defId === id;
+        },
+        fireShot: () => {
+          this.fireCooldown = 0;
+          this.reloadTimer = 0;
+          this.fireActiveWeapon();
+          return this.lastImpactSummary;
+        },
+        triggerReload: () => {
+          if (!this.activeWeapon) return false;
+          if (this.activeWeapon.mag >= this.getEffectiveMagSize(this.activeWeapon)) {
+            this.activeWeapon.mag = Math.max(0, this.activeWeapon.mag - 1);
+          }
+          this.triggerReload();
+          return this.reloadTimer > 0;
+        },
+        applyTestDamage: (dmg: number, fromX?: number, fromZ?: number) => {
+          this.applyDamageToPlayer(dmg, fromX, fromZ);
+          this.emitHud(true);
+          return {
+            hp: Math.round(this.health),
+            damageAlpha: round2(this.damageAlpha),
+            damageHitAngleDeg: Math.round((this.damageHitAngle * 180) / Math.PI),
+            lowHpVignette: round2(this.lowHpVignette),
+          };
+        },
+        setHorrorIntensity: (level: 'full' | 'moderate' | 'reduced') => {
+          this.settings.horrorIntensity = level;
+          this.emitHud(true);
+          return this.settings.horrorIntensity;
+        },
+        setReducedMotion: (on: boolean) => {
+          this.settings.reducedMotion = on;
+          this.emitHud(true);
+          return this.settings.reducedMotion;
+        },
+        resetAftermath: () => {
+          this.particles.resetAftermath();
+          return this.particles.getPoolStats();
+        },
+        getEnemyDetail: (id: number) => {
+          const z = this.zombies.find((e) => e.id === id);
+          if (!z) return null;
+          return {
+            id: z.id,
+            archetype: z.archetype,
+            state: z.state,
+            hp: Math.round(z.hp),
+            hitFlash: round2(z.hitFlash),
+            impactTimer: round2(z.impactTimer ?? 0),
+            staggerTimer: round2(z.staggerTimer ?? 0),
+            lastHitZone: z.lastHitZone ?? null,
+            collapsePitch: round2(z.collapsePitch ?? 0),
+            collapseRoll: round2(z.collapseRoll ?? 0),
+          };
+        },
+        triggerStressAudio: (x = 0, y = 0.8, z = 2.0) => {
+          const pos = { x, y, z };
+          this.audio.playExplosion(2.5, pos);
+          this.audio.playZombieHurt('brute', pos, false);
+          this.audio.playZombieDeath('hound', pos);
+          this.audio.playZombieGroan(3.0, 0, false, 'walker', pos, false);
+          return true;
+        },
+        playerHp: () => ({ hp: Math.round(this.health), maxHp: this.maxHealth }),
+        setZoneAudio: (zoneId: string) => {
+          this.audio.setZoneAcoustics(zoneId);
+          return this.audio.getDeadAirTelemetry();
+        },
+        setAudioPrefs: (prefs: { creatureVolume?: number; reducedIntensity?: boolean; directionalCaptions?: boolean; ambienceVolume?: number; sfxVolume?: number; masterVolume?: number }) => {
+          if (prefs.creatureVolume !== undefined) this.settings.creatureVolume = prefs.creatureVolume;
+          if (prefs.reducedIntensity !== undefined) this.settings.audioReducedIntensity = prefs.reducedIntensity;
+          if (prefs.directionalCaptions !== undefined) this.settings.directionalCaptions = prefs.directionalCaptions;
+          if (prefs.ambienceVolume !== undefined) this.settings.ambienceVolume = prefs.ambienceVolume;
+          if (prefs.sfxVolume !== undefined) this.settings.sfxVolume = prefs.sfxVolume;
+          if (prefs.masterVolume !== undefined) this.settings.masterVolume = prefs.masterVolume;
+          this.audio.setVolumes(this.settings.masterVolume, this.settings.sfxVolume, this.settings.musicVolume, this.settings.ambienceVolume, this.settings.uiVolume, this.settings.muted);
+          this.audio.setAudioPreferences({
+            creatureVolume: this.settings.creatureVolume,
+            reducedIntensity: this.settings.audioReducedIntensity,
+            directionalCaptions: this.settings.directionalCaptions,
+          });
+          return this.audio.getDeadAirTelemetry();
+        },
+        triggerDeadAirCue: (kind: string, ox = 3.5, oz = -1.5) => {
+          const p = { x: this.px + ox, y: 1.4, z: this.pz + oz };
+          switch (kind) {
+            case 'wall_scratch': this.audio.playWallScratch(p); break;
+            case 'underfloor_movement': this.audio.playUnderfloorMovement(p); break;
+            case 'furniture_drag': this.audio.playFurnitureDrag(p); break;
+            case 'independent_relay': this.audio.playIndependentRelay(p); break;
+            case 'stalker_hunt': this.audio.playBlindStalkerHunt(p, Math.hypot(ox, oz)); break;
+            case 'emergency_pa': this.audio.playEmergencyAnnouncement(p); break;
+            case 'distant_distress': this.audio.playDistantDistress(p); break;
+            case 'machinery_winddown': this.audio.playMachineryWindDown(true); break;
+            case 'machinery_restart': this.audio.playMachineryWindDown(false); break;
+            case 'mimic_step': this.audio.playMimicFootstep(this.px, this.pz, this.yaw, true, 1); break;
+            case 'phantom_door': this.audio.playPhantomDoorCreak(p); break;
+            case 'door_pressure': this.audio.playDoorPressure(p); break;
+            default: break;
+          }
+          return this.audio.getDeadAirTelemetry();
+        },
+        getDeadAirTelemetry: () => this.audio.getDeadAirTelemetry(),
+        setSilenceDuck: (duck: number | null) => {
+          this.devSilenceOverride = duck;
+          if (duck !== null) this.audio.setSilenceDuck(duck);
+          return this.audio.getDeadAirTelemetry();
+        },
+        playSpatialProbe: (ox: number, oy: number, oz: number, occluded: boolean, asZombie = true) =>
+          this.audio.playSpatialProbe({ x: this.px + ox, y: oy, z: this.pz + oz }, occluded, asZombie),
+        runVoiceStressBurst: (count = 55) => this.audio.runVoiceStressBurst(count),
+        getDirectorLog: () => [...this.horrorDirector.eventLog],
+        getTriggeredDirectorLog: () => this.horrorDirector.getTriggeredLog(),
+        getZoneLighting: () => ({
+          zone: this.lastZoneLightId,
+          flashlightIntensity: Math.round(this.headlamp.intensity * 100) / 100,
+          flashlightAngle: Math.round(this.headlamp.angle * 100) / 100,
+          flashlightDist: Math.round(this.headlamp.distance * 10) / 10,
+          brightness: this.settings.brightness ?? 1.0,
+          reducedFlashing: Boolean(this.settings.reducedFlashing),
+        }),
+        setBrightness: (v: number) => {
+          this.settings.brightness = Math.max(0.65, Math.min(1.45, v));
+          this.container.style.filter = `brightness(${this.settings.brightness})`;
+          return this.settings.brightness;
+        },
+        setReducedFlashing: (on: boolean) => {
+          this.settings.reducedFlashing = on;
+          return this.settings.reducedFlashing;
+        },
+        getReleaseState: () => ({
+          yaw: Math.round(this.yaw * 1000) / 1000,
+          pitch: Math.round(this.pitch * 1000) / 1000,
+          x: Math.round(this.px * 100) / 100,
+          z: Math.round(this.pz * 100) / 100,
+          hp: Math.round(this.health),
+          round: this.round,
+          activeWeapon: this.activeWeapon?.defId ?? null,
+          mag: this.activeWeapon?.mag ?? 0,
+          reserve: this.activeWeapon?.reserve ?? 0,
+          slot: this.activeSlot,
+          grenades: this.grenades,
+          medkits: this.medkits,
+          crouching: this.keys.has('KeyC'),
+          sprinting: this.keys.has('ShiftLeft'),
+          zombiesAlive: this.zombies.length,
+          fogDensity: this.scene.fog instanceof THREE.FogExp2 ? Math.round(this.scene.fog.density * 10000) / 10000 : null,
+        }),
+        getDirectorState: () => ({ ...this.horrorDirector.state }),
+        getCombatTelemetry: () => ({
+          activeWeapon: this.activeWeapon?.defId ?? null,
+          mag: this.activeWeapon?.mag ?? 0,
+          reserve: this.activeWeapon?.reserve ?? 0,
+          reloading: this.reloadTimer > 0,
+          reloadProgress: this.reloadTimer > 0 ? round2(1 - this.reloadTimer / Math.max(0.05, this.reloadDuration)) : 0,
+          recoilPitch: round2(this.recoilPitch),
+          recoilYaw: round2(this.recoilYaw),
+          recoilRoll: round2(this.recoilRoll),
+          muzzleLightIntensity: round2(this.muzzleLight.intensity),
+          damageAlpha: round2(this.damageAlpha),
+          damageHitAngleDeg: Math.round((this.damageHitAngle * 180) / Math.PI),
+          lowHpVignette: round2(this.lowHpVignette),
+          horrorIntensity: this.settings.horrorIntensity ?? 'full',
+          reducedMotion: Boolean(this.settings.reducedMotion),
+          lastImpact: this.lastImpactSummary,
+          pools: this.particles.getPoolStats(),
+          audioIndoor: this.audio.getExpansionAmbienceState?.() ?? null,
         }),
       };
     }
@@ -1443,8 +2026,10 @@ export class GameEngine {
       .filter((c) => c instanceof THREE.HemisphereLight || c instanceof THREE.AmbientLight || c instanceof THREE.DirectionalLight)
       .forEach((l) => this.scene.remove(l));
 
-    this.ambientLight = new THREE.AmbientLight(this.blueprint.ambientColor, this.blueprint.ambientIntensity * 0.28);
-    this.hemiLight = new THREE.HemisphereLight(this.blueprint.hemiSky, this.blueprint.hemiGround, this.blueprint.hemiIntensity * 0.26);
+    // NZ-004B: Restrained chiaroscuro ambient fill — lets localized practical light pools
+    // carve strong foreground / midground / background depth without universal darkness.
+    this.ambientLight = new THREE.AmbientLight(this.blueprint.ambientColor, this.blueprint.ambientIntensity * 0.16);
+    this.hemiLight = new THREE.HemisphereLight(this.blueprint.hemiSky, this.blueprint.hemiGround, this.blueprint.hemiIntensity * 0.17);
     this.scene.add(this.ambientLight);
     this.scene.add(this.hemiLight);
     this.rebuildGroundFogSheets();
@@ -1465,9 +2050,79 @@ export class GameEngine {
     }
     this.scene.add(moon);
 
+    if (this.staticBatch) {
+      this.staticBatch.dispose();
+      this.staticBatch = null;
+    }
     this.builtMap = buildMap(this.blueprint, this.texFactory, this.effectiveTier !== 'low');
     bindHeightFogToObject(this.builtMap.root);
+    // NZ-007: Safely batch immutable same-material static architecture meshes + freeze world matrices!
+    const dynamicRoots = new Set<THREE.Object3D>([
+      this.builtMap.powerSwitch.lever,
+      this.builtMap.trap.arcGroup,
+      ...this.builtMap.doors.map((d) => d.mesh),
+      ...this.builtMap.windows.flatMap((w) => w.boards),
+      ...this.builtMap.perkMachines.map((p) => p.light),
+      ...(this.builtMap.mysteryBox.lid ? [this.builtMap.mysteryBox.lid] : []),
+    ]);
+    // Also exclude any mesh whose geometry/visibility changes in `updateDetail` (check `WorldDetail` animations by parent group)
+    this.staticBatch = batchStaticWorldMeshes(this.builtMap.root, dynamicRoots);
+    this.builtMap.root.add(this.staticBatch.group);
+    this.builtMap.root.updateMatrixWorld(true);
+    setSubtreeMatrixAutoSkip(this.staticBatch.group, true);
+    this.builtMap.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.parent && !dynamicRoots.has(obj)) {
+        let cur: THREE.Object3D | null = obj;
+        while (cur) {
+          if (dynamicRoots.has(cur) || cur.userData?.nzNoBatch || cur.name.includes('fan') || cur.name.includes('chain') || cur.name.includes('curtain') || cur.name.includes('beacon') || cur.name.includes('spark') || cur.name.includes('steam') || cur.name.includes('drip')) {
+            return;
+          }
+          cur = cur.parent;
+        }
+        obj.matrixAutoUpdate = false;
+      }
+    });
     this.scene.add(this.builtMap.root);
+    // NZ-007B: Zero-recompile fixed-size PointLight pool on medium/low (25 map lights -> 8 closest live lights!)
+    for (const pl of this.pooledMapLights) this.scene.remove(pl);
+    this.pooledMapLights = [];
+    this.virtualMapLights = [];
+    if (this.effectiveTier !== 'high') {
+      this.builtMap.root.updateMatrixWorld(true);
+      const found: THREE.PointLight[] = [];
+      this.builtMap.root.traverse((o) => {
+        if (o instanceof THREE.PointLight) found.push(o);
+      });
+      for (const pl of found) {
+        pl.getWorldPosition(this.tmpLightPos);
+        this.virtualMapLights.push({
+          light: pl,
+          wx: this.tmpLightPos.x,
+          wy: this.tmpLightPos.y,
+          wz: this.tmpLightPos.z,
+          score: 0,
+        });
+        pl.parent?.remove(pl);
+      }
+      const POOL_SIZE = 8;
+      for (let i = 0; i < POOL_SIZE; i++) {
+        const slot = new THREE.PointLight(0x000000, 0, 10, 1.35);
+        this.scene.add(slot);
+        this.pooledMapLights.push(slot);
+      }
+    }
+    if (this.watchingFacility) {
+      this.scene.remove(this.watchingFacility.root);
+      this.watchingFacility.dispose();
+    }
+    this.watchingFacility = new WatchingFacility();
+    this.scene.add(this.watchingFacility.root);
+    this.roomVisits.clear();
+    this.visitedZones.clear();
+    this.lastZoneId = 'bay';
+    this.roomVisits.set('bay', 1);
+    this.visitedZones.add('bay');
+    this.peripheralAnchor.active = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.lightning.reset(8.5);
     this.glitchPulse = 0;
@@ -1521,10 +2176,16 @@ export class GameEngine {
     if (mapId && mapId !== this.currentMapId) {
       this.settings.mapId = mapId;
     }
-    this.loadMap(this.settings.mapId);
     if (!fromNetwork && this.coop.role === 'host') {
-      this.coop.broadcast({ type: 'start', mapId: this.settings.mapId, difficulty: this.settings.difficulty });
+      // Broadcast start + authoritative spawn slots BEFORE host's synchronous loadMap()!
+      this.coop.broadcast({
+        type: 'start',
+        mapId: this.settings.mapId,
+        difficulty: this.settings.difficulty,
+        spawnSlots: this.coop.assignSpawnSlots(),
+      });
     }
+    this.loadMap(this.settings.mapId);
     this.downed = false;
     this.bleedoutTimer = 0;
     this.reviveHoldTargetId = null;
@@ -1533,9 +2194,10 @@ export class GameEngine {
     this.zsnapSeq = 0;
 
     this.phase = 'playing';
-    this.px = this.blueprint.spawn.x;
+    const slotOff = getSquadSpawnOffset(this.coop.getSpawnSlotIndex());
+    this.px = this.blueprint.spawn.x + slotOff.dx;
     this.py = 0;
-    this.pz = this.blueprint.spawn.z;
+    this.pz = this.blueprint.spawn.z + slotOff.dz;
     this.pvy = 0;
     this.yaw = this.blueprint.spawn.yaw;
     this.pitch = 0;
@@ -1570,6 +2232,11 @@ export class GameEngine {
     this.boxTimer = 0;
     this.clearBoxDisplay();
     this.damageAlpha = 0;
+    this.damageHitAngle = 0;
+    this.lowHpVignette = 0;
+    this.burstShotCount = 0;
+    this.recoilRoll = 0;
+    this.particles.resetAftermath();
     this.healPulse = 0;
     this.nukeFlash = 0;
     this.screenShake = 0;
@@ -1672,10 +2339,10 @@ export class GameEngine {
         knockVZ: 0,
       });
     };
-    if (assetLibrary.ready) {
+    if (assetLibrary.getDiagnostics().zombieClips.antler_wraith) {
       spawnWraith();
     } else {
-      void assetLibrary.preload().then(() => {
+      void assetLibrary.ensureZombie('antler_wraith').then(() => {
         if (this.extinctionActive && this.phase !== 'menu' && this.zombies.every((z) => !z.rig.isGlb)) {
           spawnWraith();
         }
@@ -1782,6 +2449,8 @@ export class GameEngine {
     this.settings = { ...next };
     this.camera.fov = next.fov;
     this.camera.updateProjectionMatrix();
+    this.touchControls.setSensitivity(next.touchSensitivity ?? 1.0);
+    this.container.style.filter = `brightness(${next.brightness ?? 1.0})`;
     this.audio.setVolumes(
       next.masterVolume,
       next.sfxVolume,
@@ -1790,6 +2459,11 @@ export class GameEngine {
       next.uiVolume,
       next.muted
     );
+    this.audio.setAudioPreferences({
+      creatureVolume: next.creatureVolume ?? 0.85,
+      reducedIntensity: Boolean(next.audioReducedIntensity),
+      directionalCaptions: Boolean(next.directionalCaptions),
+    });
     if (gfxChanged || styleChanged) {
       if (next.graphics === 'auto' && gfxChanged) {
         this.autoQuality.reset();
@@ -1952,6 +2626,7 @@ export class GameEngine {
     }
     const inst = this.activeWeapon;
     if (!inst) return;
+    const hadGlb = assetLibrary.hasWeapon(inst.defId);
     this.viewModel = buildWeaponModel(
       inst.defId,
       inst.upgraded,
@@ -1964,6 +2639,18 @@ export class GameEngine {
     this.weaponMount.add(this.viewModel.root);
     this.weaponMount.visible = this.phase === 'playing' || this.phase === 'reviving';
     this.reloadTimer = 0;
+    if (!hadGlb) {
+      const wantedId = inst.defId;
+      void assetLibrary.ensureWeaponById(wantedId).then(() => {
+        if (
+          this.activeWeapon?.defId === wantedId &&
+          (this.phase === 'playing' || this.phase === 'reviving') &&
+          assetLibrary.hasWeapon(wantedId)
+        ) {
+          this.equipViewModel();
+        }
+      });
+    }
   }
 
   private disposeZombieRig(z: ZombieEntity): void {
@@ -1972,7 +2659,14 @@ export class GameEngine {
       z.rig.mixer.stopAllAction();
       z.rig.mixer.uncacheRoot(z.rig.root);
     }
-    z.rig.bodyMaterials.forEach((m) => m.dispose());
+    if (z.rig.skinnedSkeletons) {
+      for (let i = 0; i < z.rig.skinnedSkeletons.length; i++) {
+        z.rig.skinnedSkeletons[i].dispose();
+      }
+    }
+    if (z.rig.ownsMaterials !== false) {
+      z.rig.bodyMaterials.forEach((m) => m.dispose());
+    }
   }
 
   private clearDynamicEntities(): void {
@@ -2192,12 +2886,62 @@ export class GameEngine {
       this.timeSinceCombatSec += dt;
     }
 
-    // Intensity-paced Horror Director powered by live TensionModel + full 12-event EventRegistry
+    // Intensity-paced Horror Director powered by live TensionModel + full 26-event EventRegistry (NZ-006B)
     const directorActive = this.phase === 'playing' || this.phase === 'reviving';
+    const curZone = this.getCurrentZoneId();
+    const justChangedRoom = curZone !== this.lastZoneId;
+    if (justChangedRoom) {
+      this.lastZoneId = curZone;
+      this.roomVisits.set(curZone, (this.roomVisits.get(curZone) ?? 0) + 1);
+      this.visitedZones.add(curZone);
+      // NZ-006B: Removed duplicate unconditional displaceZoneProp()!
+      // Single canonical displacement path runs STRICTLY via HorrorDirector + frustum/LOS/cooldown gates.
+    }
+    const visits = this.roomVisits.get(curZone) ?? 1;
+    const moving = this.keys.has('KeyW') || this.keys.has('KeyA') || this.keys.has('KeyS') || this.keys.has('KeyD') || Math.hypot(this.touchMoveX, this.touchMoveY) > 0.1;
+    const yawDelta = Math.abs(Math.atan2(Math.sin(this.yaw - this.lastYaw), Math.cos(this.yaw - this.lastYaw)));
+    this.lastYaw = this.yaw;
+    this.lookStillSec = !moving && yawDelta < 0.015 ? this.lookStillSec + dt : 0;
+    if (directorActive && moving) {
+      this.watchingFacility?.recordPlayerCrumb(this.px, this.pz, this.yaw, curZone);
+    }
+
+    // Update live camera frustum ONCE per tick (zero allocations!) using FULL Box3 bounding volumes (NZ-007)
+    this.camera.updateMatrixWorld(false);
+    this.tmpProjMat.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.tmpFrustum.setFromProjectionMatrix(this.tmpProjMat);
+    const isBoxVis = (box: THREE.Box3): boolean => this.tmpFrustum.intersectsBox(box);
+    const canDisplaceZoneId = this.watchingFacility?.findUnobservedDisplacementZone(curZone, this.visitedZones, isBoxVis) ?? null;
+    const eligiblePhantomDoorId = this.watchingFacility?.pickPhantomDoorBehindPlayer(this.px, this.pz, this.yaw, isBoxVis, 2.5, 14.0, curZone) ?? null;
+
+    // Live LOS/gaze checks for #1 (vanish when looked away), #8 (peripheral retreat from light), #9 (dormant approach)
+    const fwdX = -Math.sin(this.yaw);
+    const fwdZ = -Math.cos(this.yaw);
+    let lookingAtApparition = false;
+    let lookedAwayFromApparition = false;
+    const activeSlot = this.horrorDirector.state.silhouetteSlot;
+    if (activeSlot >= 0 && !this.horrorDirector.state.silhouettePeripheral) {
+      const sl = this.apparitionSlots[activeSlot % this.apparitionSlots.length];
+      const dx = sl.x - this.px;
+      const dz = sl.z - this.pz;
+      const len = Math.max(0.001, Math.hypot(dx, dz));
+      const dot = (dx * fwdX + dz * fwdZ) / len;
+      if (dot > 0.62 && len < 26) lookingAtApparition = true;
+      if (dot < 0.25) lookedAwayFromApparition = true;
+    }
+    let illuminatingSilhouette = false;
+    if (this.horrorDirector.state.silhouettePeripheral && this.peripheralAnchor.active && this.devFlashlightEnabled && !this.devNeutralLight) {
+      const dx = this.peripheralAnchor.x - this.px;
+      const dz = this.peripheralAnchor.z - this.pz;
+      const len = Math.max(0.001, Math.hypot(dx, dz));
+      const dot = (dx * fwdX + dz * fwdZ) / len;
+      if (dot > 0.80 && len < 16) illuminatingSilhouette = true;
+    }
+    const distToDormant = Math.hypot(this.dormantPos.x - this.px, this.dormantPos.z - this.pz);
+
     const aw = this.activeWeapon;
     const ammoRatio = aw ? Math.min(1, (aw.mag + aw.reserve) / Math.max(1, WEAPONS[aw.defId].magSize * 3)) : 1;
     const hasSealedDoor = this.builtMap.doors.some((d) => !d.opened);
-    const moving = this.keys.has('KeyW') || this.keys.has('KeyA') || this.keys.has('KeyS') || this.keys.has('KeyD') || Math.hypot(this.touchMoveX, this.touchMoveY) > 0.1;
     const hd = this.horrorDirector.update(
       dt,
       directorActive,
@@ -2208,8 +2952,15 @@ export class GameEngine {
       this.apparitionSlots.length,
       {
         hasSealedDoor,
+        hasRoomRevisit: visits >= 2,
+        canDisplaceZoneId,
+        eligiblePhantomDoorId,
+        lookingAtApparition,
+        lookedAwayFromApparition,
+        illuminatingSilhouette,
+        distToDormant,
         tension: {
-          zoneId: this.getCurrentZoneId(),
+          zoneId: curZone,
           timeSinceCombatSec: this.timeSinceCombatSec,
           activeEnemies: this.zombies.length,
           remainingEnemies: this.zombies.length + this.zombiesToSpawn,
@@ -2220,10 +2971,16 @@ export class GameEngine {
           fogBlend: this.fogBlend,
           playerSpeed: moving ? (this.keys.has('ShiftLeft') ? 5.2 : 3.2) : 0,
           teammatesNearby: this.remoteAvatars.size,
+          roomVisits: visits,
+          justChangedRoom,
+          flashlightOn: this.devFlashlightEnabled && !this.devNeutralLight,
+          lookStillSec: this.lookStillSec,
+          enemyFreeMode: this.devEnemyFree,
         },
       }
     );
-    this.audio.setSilenceDuck(directorActive ? hd.silenceDuck : 0);
+    this.audio.setSilenceDuck(this.devSilenceOverride !== null ? this.devSilenceOverride : directorActive ? hd.silenceDuck : 0);
+    this.audio.setCombatState(this.countAliveZombies() > 0 && this.timeSinceHit < 8.0, hd.tensionScore);
     if (hd.rumbleShake > 0.02 && !this.settings.reducedMotion) {
       this.screenShake = Math.max(this.screenShake, hd.rumbleShake * 0.09);
     }
@@ -2249,6 +3006,43 @@ export class GameEngine {
       }
       mult *= THREE.MathUtils.lerp(0.52, 0.32, this.fogBlend);
       l.light.intensity = l.baseIntensity * mult;
+    }
+
+    // NZ-007B: Feed the 8 closest/strongest live map lights into the fixed-count GPU pool (zero shader recompiles!)
+    if (this.pooledMapLights.length > 0 && this.virtualMapLights.length > 0) {
+      const vl = this.virtualMapLights;
+      for (let i = 0; i < vl.length; i++) {
+        const v = vl[i];
+        const inten = v.light.intensity;
+        if (inten <= 0.01) { v.score = -1; continue; }
+        const dx = v.wx - this.px;
+        const dz = v.wz - this.pz;
+        const distSq = dx * dx + dz * dz;
+        const maxR = Math.max(8, v.light.distance + 8);
+        v.score = distSq > maxR * maxR ? -1 : inten / (4.0 + distSq);
+      }
+      // Simple partial selection sort for top-K (zero GC allocations!)
+      const k = Math.min(this.pooledMapLights.length, vl.length);
+      for (let s = 0; s < k; s++) {
+        let bestIdx = s;
+        for (let j = s + 1; j < vl.length; j++) {
+          if (vl[j].score > vl[bestIdx].score) bestIdx = j;
+        }
+        if (bestIdx !== s) {
+          const tmp = vl[s]; vl[s] = vl[bestIdx]; vl[bestIdx] = tmp;
+        }
+        const slot = this.pooledMapLights[s];
+        const src = vl[s];
+        if (src.score > 0) {
+          slot.position.set(src.wx, src.wy, src.wz);
+          slot.color.copy(src.light.color);
+          slot.intensity = src.light.intensity;
+          slot.distance = src.light.distance;
+          slot.decay = src.light.decay;
+        } else {
+          slot.intensity = 0;
+        }
+      }
     }
 
     // Update animated swirling multi-layer height-fog shader uniforms (1 CPU write/frame)
@@ -2299,11 +3093,37 @@ export class GameEngine {
       this.audio.setDreadLevel(0);
     }
     if (this.headlamp) {
-      const flick = 1 - hd.flashlightFlicker * 0.78;
-      this.headlamp.intensity = this.devFlashlightEnabled
-        ? (this.extinctionActive ? 8.2 : 9.5) * THREE.MathUtils.lerp(1.0, 1.22, this.fogBlend) * (1 + hd.blackout * 0.14) * flick
-        : 0;
-      this.headlamp.distance = THREE.MathUtils.lerp(24, 17, Math.min(1, this.fogBlend + hd.eventFog * 0.5));
+      const zl = resolveZoneLighting(this.getCurrentZoneId());
+      this.lastZoneLightId = zl.id;
+      const rf = Boolean(this.settings.reducedFlashing);
+      const flick = rf ? 1.0 : 1 - hd.flashlightFlicker * 0.78;
+      const baseInt = this.extinctionActive ? zl.flashlightIntensity * 0.92 : zl.flashlightIntensity;
+      this.headlamp.intensity = this.devNeutralLight || !this.devFlashlightEnabled
+        ? 0
+        : THREE.MathUtils.lerp(
+            this.headlamp.intensity,
+            baseInt * THREE.MathUtils.lerp(1.0, 1.22, this.fogBlend) * (1 + hd.blackout * (rf ? 0.04 : 0.14)) * flick,
+            Math.min(1, dt * 8)
+          );
+      this.headlamp.color.lerp(this.tmpZoneFlash.setHex(zl.flashlightColor), Math.min(1, dt * 2.5));
+      this.headlamp.angle = THREE.MathUtils.lerp(this.headlamp.angle, zl.flashlightAngle, Math.min(1, dt * 2.5));
+      this.headlamp.distance = THREE.MathUtils.lerp(
+        this.headlamp.distance,
+        THREE.MathUtils.lerp(zl.flashlightDistance, Math.max(15, zl.flashlightDistance - 6), Math.min(1, this.fogBlend + hd.eventFog * 0.5)),
+        Math.min(1, dt * 2.5)
+      );
+      if (this.ambientLight && !this.devNeutralLight) {
+        this.ambientLight.color.lerp(this.tmpZoneCol.setHex(zl.ambientColor), Math.min(1, dt * 2.0));
+        this.ambientLight.intensity = THREE.MathUtils.lerp(
+          this.ambientLight.intensity,
+          zl.ambientIntensity * (this.powerOn ? 1.0 : 0.78) * (1 - hd.blackout * (rf ? 0.25 : 0.52)),
+          Math.min(1, dt * 2.2)
+        );
+      }
+      if (this.hemiLight && !this.devNeutralLight) {
+        this.hemiLight.color.lerp(this.tmpZoneSky.setHex(zl.hemiSky), Math.min(1, dt * 2.0));
+        this.hemiLight.groundColor.lerp(this.tmpZoneGnd.setHex(zl.hemiGround), Math.min(1, dt * 2.0));
+      }
       if (!this.settings.reducedMotion && this.phase === 'playing') {
         this.headlamp.target.position.x = Math.sin(this.worldTime * 0.9) * 0.18;
         this.headlamp.target.position.y = -0.14 + Math.cos(this.worldTime * 1.25) * 0.1;
@@ -2320,7 +3140,12 @@ export class GameEngine {
     }
 
     // Permanent drifting Round-5 ground fog banks (thickens during 10x fog rounds)
-    this.groundFogGroup.visible = true;
+    this.groundFogGroup.visible = !this.devNeutralLight && this.devFogEnabled;
+    if (this.devNeutralLight) {
+      if (this.ambientLight) this.ambientLight.intensity = 1.65;
+      if (this.hemiLight) this.hemiLight.intensity = 1.35;
+      if (this.scene.fog instanceof THREE.FogExp2) this.scene.fog.density = 0;
+    }
     if (this.groundFogMat) {
       this.groundFogMat.opacity = THREE.MathUtils.lerp(0.28, 0.62, this.fogBlend);
       this.groundFogMat.color.setHex(0x253242);
@@ -2329,6 +3154,10 @@ export class GameEngine {
           s.mesh.position.x = s.baseX + Math.sin(this.worldTime * s.speed + s.phase) * 2.8;
           s.mesh.position.z = s.baseZ + Math.cos(this.worldTime * s.speed * 0.78 + s.phase) * 2.4;
           s.mesh.rotation.z += s.rotSpeed * dt;
+          // NZ-007D: Cull distant ground fog sheets outside sightline to curb native-720p alpha overdraw!
+          const dxF = s.mesh.position.x - this.px;
+          const dzF = s.mesh.position.z - this.pz;
+          s.mesh.visible = dxF * dxF + dzF * dzF <= 28 * 28;
         }
       }
     }
@@ -2483,15 +3312,29 @@ export class GameEngine {
       this.health = Math.min(this.maxHealth, this.health + (this.perks.has('juggernog') ? 55 : 28) * dt);
     }
 
-    // Recoil recovery
-    this.recoilPitch = THREE.MathUtils.lerp(this.recoilPitch, 0, dt * 10);
-    this.recoilYaw = THREE.MathUtils.lerp(this.recoilYaw, 0, dt * 10);
+    // Per-weapon recoil recovery & low-HP psychological pressure (NZ-008B: zero-alloc single pass + idle skip!)
+    const activeHandle = WEAPON_HANDLING[def.id];
+    if (Math.abs(this.recoilPitch) > 1e-5 || Math.abs(this.recoilYaw) > 1e-5 || Math.abs(this.recoilRoll) > 1e-5) {
+      const recRate = activeHandle.recoveryRate;
+      this.recoilPitch = Math.abs(this.recoilPitch) > 1e-5 ? THREE.MathUtils.lerp(this.recoilPitch, 0, Math.min(1, dt * recRate)) : 0;
+      this.recoilYaw = Math.abs(this.recoilYaw) > 1e-5 ? THREE.MathUtils.lerp(this.recoilYaw, 0, Math.min(1, dt * recRate * 0.92)) : 0;
+      this.recoilRoll = Math.abs(this.recoilRoll) > 1e-5 ? THREE.MathUtils.lerp(this.recoilRoll, 0, Math.min(1, dt * recRate * 0.88)) : 0;
+    }
+    computePlayerTraumaState(
+      this.health / Math.max(1, this.maxHealth),
+      this.timeSinceHit,
+      this.worldTime,
+      Boolean(this.settings.reducedMotion),
+      this.settings.horrorIntensity === 'reduced',
+      this.traumaState
+    );
+    this.lowHpVignette = this.traumaState.vignetteOpacity;
 
     // Update dynamic pathfinding goal if player moved across grid cell
     this.pathfinder.updateGoal(this.px, this.pz);
 
-    // Apply camera transform + subtle head bob + screen shake
-    const bobAmp = moving && this.grounded && !this.settings.reducedMotion ? (sprinting ? 0.055 : 0.03) : 0;
+    // Apply camera transform + subtle head bob + restrained shake
+    const bobAmp = moving && this.grounded && !this.settings.reducedMotion ? (sprinting ? 0.052 : 0.028) : 0;
     const shakeX = this.screenShake > 0 && !this.settings.reducedMotion ? (Math.random() - 0.5) * this.screenShake : 0;
     const shakeY = this.screenShake > 0 && !this.settings.reducedMotion ? (Math.random() - 0.5) * this.screenShake : 0;
 
@@ -2503,8 +3346,8 @@ export class GameEngine {
     this.camera.rotation.y = this.yaw + this.recoilYaw;
     this.camera.rotation.x = THREE.MathUtils.clamp(this.pitch + this.recoilPitch, -1.45, 1.45);
     this.camera.rotation.z =
-      Math.cos(this.bobTime * 0.5) * (sprinting && !this.settings.reducedMotion ? 0.012 : 0.002) +
-      (!this.settings.reducedMotion ? this.explodeRoll : 0);
+      Math.cos(this.bobTime * 0.5) * (sprinting && !this.settings.reducedMotion ? 0.011 : 0.002) +
+      (!this.settings.reducedMotion ? this.explodeRoll + this.recoilRoll : 0);
 
     // Smooth ADS FOV zoom
     const targetFov = this.mouseDownRight && this.reloadTimer <= 0 ? def.adsFov : sprinting ? this.settings.fov + 5 : this.settings.fov;
@@ -2593,38 +3436,48 @@ export class GameEngine {
         this.fireActiveWeapon();
       }
     }
-    if (!wantsFire) this.triggerReleased = true;
+    if (!wantsFire) {
+      this.triggerReleased = true;
+      this.burstShotCount = 0;
+    }
 
-    // Viewmodel positioning: ADS, recoil kickback, sprint tilt, reload drop, knife swing
-    this.recoilKickZ = THREE.MathUtils.lerp(this.recoilKickZ, 0, dt * 14);
+    // Viewmodel positioning: per-weapon handling, weighted inertia, injury breathing & reload transitions (NZ-008B: reuses traumaState)
+    const handle = WEAPON_HANDLING[def.id];
+    const reducedMotion = Boolean(this.settings.reducedMotion);
+    const trauma = this.traumaState;
+    if (this.recoilKickZ > 1e-5) {
+      this.recoilKickZ = THREE.MathUtils.lerp(this.recoilKickZ, 0, Math.min(1, dt * handle.recoveryRate));
+    } else {
+      this.recoilKickZ = 0;
+    }
     const targetPos = this.mouseDownRight && this.reloadTimer <= 0 ? this.viewModel.adsOffset : this.viewModel.hipOffset;
     const vm = this.viewModel.root;
 
-    const bobX = !this.settings.reducedMotion ? Math.cos(this.bobTime * 0.5) * 0.012 : 0;
-    const bobY = !this.settings.reducedMotion ? Math.abs(Math.sin(this.bobTime)) * 0.014 : 0;
+    const bobX = !reducedMotion ? Math.cos(this.bobTime * 0.5) * 0.012 : 0;
+    const bobY = !reducedMotion ? Math.abs(Math.sin(this.bobTime)) * 0.014 : 0;
 
     const isAds = this.mouseDownRight && this.reloadTimer <= 0;
     const isSprinting = this.keys.has('ShiftLeft') && this.keys.has('KeyW') && !this.mouseDownRight;
     const isHeavy = def.category === 'lmg' || def.category === 'shotgun' || def.category === 'rifle';
     const isPistol = def.category === 'pistol';
 
-    // Subtle alive breathing figure-8 idle sway (suppressed when ADS or reducedMotion!)
-    const breathScale = !isAds && !this.settings.reducedMotion ? (isSprinting ? 1.45 : 1.0) : 0;
-    const breathX = Math.sin(this.worldTime * 1.65) * 0.004 * breathScale;
-    const breathY = Math.sin(this.worldTime * 3.3) * 0.003 * breathScale;
+    // Injury-dependent breathing figure-8 idle sway (suppressed when reducedMotion!)
+    const breathScale = !reducedMotion ? (isAds ? 0.25 : isSprinting ? 1.38 : 1.0) * trauma.swayAmp : 0;
+    const breathX = Math.sin(this.worldTime * trauma.breathFreq) * 0.004 * breathScale;
+    const breathY = Math.sin(this.worldTime * trauma.breathFreq * 2.0) * 0.003 * breathScale;
 
-    // Choreographed 3-stage reload arc: cant inward -> dip -> mag tap-in bounce -> rack kick!
+    // Choreographed per-weapon 3-stage reload arc: cant inward -> dip -> mag tap-in bounce -> rack kick!
     let reloadDrop = 0;
     let reloadPitch = 0;
     let reloadRoll = 0;
     if (this.reloadTimer > 0) {
       const p = Math.min(1, Math.max(0, 1 - this.reloadTimer / Math.max(0.05, this.reloadDuration)));
-      reloadDrop = Math.sin(p * Math.PI) * (isHeavy ? 0.17 : 0.13);
-      reloadRoll = Math.sin(p * Math.PI) * (isPistol ? 0.24 : 0.34);
+      reloadDrop = Math.sin(p * Math.PI) * handle.reloadDip;
+      reloadRoll = Math.sin(p * Math.PI) * handle.reloadCant;
       const tapIn = p > 0.48 && p < 0.68 ? Math.sin(((p - 0.48) / 0.2) * Math.PI) : 0;
       const rackKick = p > 0.72 && p < 0.9 ? Math.sin(((p - 0.72) / 0.18) * Math.PI) : 0;
       reloadDrop -= tapIn * 0.032;
-      reloadPitch = -0.34 * Math.sin(p * Math.PI) + rackKick * 0.16;
+      reloadPitch = -0.34 * Math.sin(p * Math.PI) + rackKick * handle.reloadRackKick;
     }
 
     // Weapon-weight sprint carry
@@ -2632,32 +3485,33 @@ export class GameEngine {
     const sprintYaw = isSprinting ? (isHeavy ? 0.56 : isPistol ? 0.28 : 0.44) : 0;
     const sprintRoll = isSprinting ? (isHeavy ? -0.24 : isPistol ? -0.1 : -0.18) : 0;
 
-    // Spring-damper weapon sway recovery
-    this.swayX = THREE.MathUtils.lerp(this.swayX, 0, dt * 9);
-    this.swayY = THREE.MathUtils.lerp(this.swayY, 0, dt * 9);
-    vm.position.x = THREE.MathUtils.lerp(vm.position.x, targetPos.x + bobX + breathX + this.swayX, dt * 14);
+    // Per-weapon weighted directional inertia recovery
+    const lag = Math.min(1, dt * handle.inertiaLag);
+    this.swayX = THREE.MathUtils.lerp(this.swayX, 0, lag * 0.85);
+    this.swayY = THREE.MathUtils.lerp(this.swayY, 0, lag * 0.85);
+    vm.position.x = THREE.MathUtils.lerp(vm.position.x, targetPos.x + bobX + breathX + this.swayX, lag * 1.15);
     vm.position.y = THREE.MathUtils.lerp(
       vm.position.y,
       targetPos.y - bobY + breathY + this.swayY - reloadDrop - sprintDrop,
-      dt * 14
+      lag * 1.15
     );
-    vm.position.z = THREE.MathUtils.lerp(vm.position.z, targetPos.z + this.recoilKickZ, dt * 18);
+    vm.position.z = THREE.MathUtils.lerp(vm.position.z, targetPos.z + this.recoilKickZ, Math.min(1, dt * 18));
 
     const targetRot = isAds ? this.viewModel.adsRot : this.viewModel.hipRot;
     vm.rotation.x = THREE.MathUtils.lerp(
       vm.rotation.x,
-      targetRot.x + this.recoilKickZ * (isHeavy ? 2.8 : 2.1) + reloadPitch + (this.knifeSwingTimer > 0 ? -0.6 : 0),
-      dt * 16
+      targetRot.x + this.recoilKickZ * handle.kickUpPitch + reloadPitch + (this.knifeSwingTimer > 0 ? -0.6 : 0),
+      Math.min(1, dt * 16)
     );
     vm.rotation.y = THREE.MathUtils.lerp(
       vm.rotation.y,
       isSprinting ? sprintYaw : this.knifeSwingTimer > 0 ? 0.7 : targetRot.y,
-      dt * 12
+      lag
     );
     vm.rotation.z = THREE.MathUtils.lerp(
       vm.rotation.z,
-      (isSprinting ? sprintRoll : targetRot.z) + reloadRoll + this.swayX * 0.45,
-      dt * 12
+      (isSprinting ? sprintRoll : targetRot.z) + reloadRoll + this.swayX * 0.48 + this.recoilRoll * 1.8,
+      lag
     );
   }
 
@@ -2694,22 +3548,45 @@ export class GameEngine {
     const rof = def.fireRate * (inst.upgraded ? def.papFireRateMult : 1) * (dtap ? 1.35 : 1);
     this.fireCooldown = 1 / rof;
 
-    this.recoilPitch += def.recoilPitch * (this.mouseDownRight ? 0.65 : 1);
-    this.recoilYaw += (Math.random() - 0.5) * def.recoilYaw * 2;
-    this.recoilKickZ = Math.min(0.11, def.recoilPitch * 2.4 + 0.03);
-    this.screenShake = Math.max(this.screenShake, def.category === 'shotgun' || def.category === 'wonder' ? 0.06 : 0.018);
+    const handle = WEAPON_HANDLING[def.id];
+    const reducedFx = Boolean(this.settings.reducedMotion) || this.settings.horrorIntensity === 'reduced';
+    const adsFactor = this.mouseDownRight ? 0.65 : 1.0;
+    this.burstShotCount++;
+    const driftMult = Math.min(1.6, 0.7 + this.burstShotCount * 0.14);
+    this.recoilPitch += def.recoilPitch * adsFactor;
+    this.recoilYaw += ((Math.random() - 0.5) * def.recoilYaw * 2 + handle.driftYawBias * driftMult) * adsFactor;
+    this.recoilRoll = THREE.MathUtils.clamp(
+      this.recoilRoll + (Math.random() > 0.5 ? 1 : -1) * handle.kickRoll * (this.settings.reducedMotion ? 0.25 : 0.45),
+      -0.06,
+      0.06
+    );
+    this.recoilKickZ = Math.min(0.14, handle.kickBackZ * (this.mouseDownRight ? 0.82 : 1.0));
+    this.screenShake = Math.max(this.screenShake, handle.camShake * (reducedFx ? 0.3 : 1.0));
 
-    // Muzzle flash & dynamic light (soft additive sprite — never blocky polygons!)
+    // Context-sensitive muzzle flash illumination (tight indoor walls bounce brighter than open courtyard!)
+    const envHere = this.getSurfaceAt(this.px, this.pz);
+    const indoors = envHere.isIndoor;
+    const flashScale = handle.flashScale * (0.9 + Math.random() * 0.22) * (reducedFx ? 0.6 : 1.0);
+    const flashIntensity = handle.flashIntensity * (indoors ? 1.15 : 0.72) * (reducedFx ? 0.42 : 1.0);
     this.viewModel.flashMesh.visible = true;
     if (this.viewModel.flashMesh instanceof THREE.Sprite) {
       this.viewModel.flashMesh.material.rotation = Math.random() * Math.PI * 2;
-      this.viewModel.flashMesh.scale.setScalar(0.22 + Math.random() * 0.14);
+      this.viewModel.flashMesh.scale.setScalar(flashScale);
     }
     this.muzzleLight.color.setHex(inst.upgraded ? def.papTracerColor : def.muzzleColor);
-    this.muzzleLight.intensity = 14.0;
-    this.muzzleTimer = 0.05;
+    this.muzzleLight.distance = handle.flashDistance;
+    this.muzzleLight.intensity = flashIntensity;
+    this.muzzleTimer = reducedFx ? Math.min(0.032, handle.flashDuration * 0.7) : handle.flashDuration;
 
-    this.audio.playGunshot(inst.defId, inst.upgraded, this.getSurfaceAt(this.px, this.pz).surface);
+    this.lastImpactSummary = {
+      weapon: def.id,
+      zone: 'none',
+      indoors,
+      flashIntensity: round2(flashIntensity),
+      reducedFx,
+    };
+
+    this.audio.playGunshot(inst.defId, inst.upgraded, envHere.surface);
 
     // Eject brass shell casing on ballistic weapons
     if (def.category !== 'wonder') {
@@ -2822,6 +3699,17 @@ export class GameEngine {
         } else if (hitZombie) {
           anyHit = true;
           if (hitHead) anyHeadshot = true;
+          const zone = classifyHitZone(
+            hitPoint.y,
+            hitPoint.x,
+            hitPoint.z,
+            hitZombie.x,
+            hitZombie.y,
+            hitZombie.z,
+            hitZombie.yaw,
+            hitZombie.rig.bodyMaxY,
+            hitHead
+          );
           const dmg = this.activePowerUps.insta_kill > 0 ? 999999 : baseDmg * (hitHead ? def.headshotMult : 1.0);
           if (this.coop.role === 'client') {
             this.coop.broadcast({
@@ -2833,22 +3721,69 @@ export class GameEngine {
               isKnife: false,
             });
             hitZombie.hitFlash = 0.1;
+            const localImp = computeImpactReaction(zone, def.category, handle.staggerPower, dir.x, dir.z, hitZombie.yaw, false, hitZombie.id);
+            hitZombie.impactSpineX = localImp.spinePitchDelta;
+            hitZombie.impactSpineZ = localImp.spineRollDelta;
+            hitZombie.impactHeadX = localImp.headPitchDelta;
+            hitZombie.impactHeadY = localImp.headYawDelta;
+            hitZombie.impactDuration = Math.max(0.18, localImp.staggerSec);
+            hitZombie.impactTimer = hitZombie.impactDuration;
+            hitZombie.lastHitZone = zone;
+            this.lastImpactSummary = {
+              weapon: def.id,
+              zone,
+              attackInterrupted: localImp.attackInterrupted,
+              staggerSec: round2(localImp.staggerSec),
+              indoors,
+              flashIntensity: round2(flashIntensity),
+              reducedFx,
+            };
           } else {
-            const killed = this.damageZombie(hitZombie, dmg, hitHead, false);
+            const killed = this.damageZombie(hitZombie, dmg, hitHead, false, undefined, {
+              zone,
+              rayDirX: dir.x,
+              rayDirZ: dir.z,
+              staggerPower: handle.staggerPower,
+              weaponCategory: def.category,
+            });
             if (killed) anyKill = true;
+            this.lastImpactSummary = {
+              weapon: def.id,
+              zone,
+              attackInterrupted: hitZombie.attackTimer > 0.65,
+              staggerSec: round2(hitZombie.staggerTimer ?? 0),
+              indoors,
+              flashIntensity: round2(flashIntensity),
+              reducedFx,
+            };
           }
-          this.particles.burstBlood(hitPoint, hitHead);
+          const isHeavyShot = def.category === 'shotgun' || def.category === 'rifle' || def.category === 'wonder';
+          this.particles.burstBloodDirectional(hitPoint, dir, hitHead, isHeavyShot, reducedFx);
         } else if (envHits.length > 0) {
           const hit = envHits[0];
           const n = hit.face
             ? this.tmpNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld)
             : this.tmpNormal.set(0, 1, 0);
-          this.particles.burstSparks(hit.point, n, 0xffd27d, 5);
-          this.particles.addBulletDecal(hit.point, n);
           const mat = (hit.object as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
           const impSurface: SurfaceType =
-            mat && mat.metalness && mat.metalness > 0.45 ? 'metal' : mat && mat.roughness > 0.88 && hit.point.y < 1.3 ? 'wood' : 'concrete';
+            mat && mat.metalness && mat.metalness > 0.45
+              ? 'metal'
+              : mat && mat.roughness > 0.88 && hit.point.y < 1.3
+                ? 'wood'
+                : !indoors && hit.point.y < 0.25
+                  ? 'dirt'
+                  : 'concrete';
+          this.particles.burstSurfaceImpact(hit.point, n, impSurface, reducedFx);
+          this.particles.addBulletDecal(hit.point, n, impSurface);
           this.audio.playBulletImpact(impSurface, { x: hit.point.x, y: hit.point.y, z: hit.point.z });
+          this.lastImpactSummary = {
+            weapon: def.id,
+            zone: 'env',
+            surface: impSurface,
+            indoors,
+            flashIntensity: round2(flashIntensity),
+            reducedFx,
+          };
         }
       }
     }
@@ -3121,14 +4056,51 @@ export class GameEngine {
     return { hits, kills };
   }
 
-  private damageZombie(z: ZombieEntity, amount: number, headshot: boolean, isKnife: boolean, killerId?: string): boolean {
+  private damageZombie(
+    z: ZombieEntity,
+    amount: number,
+    headshot: boolean,
+    isKnife: boolean,
+    killerId?: string,
+    impact?: {
+      zone: HitZone;
+      rayDirX: number;
+      rayDirZ: number;
+      staggerPower: number;
+      weaponCategory: 'pistol' | 'smg' | 'ar' | 'rifle' | 'shotgun' | 'lmg' | 'wonder';
+    }
+  ): boolean {
     if (z.state === 'dying') return false;
     z.hp -= amount;
     z.hitFlash = 0.12;
-    if (z.rig.isGlb && z.hp > 0) {
-      playZombieAnim(z.rig, 'hit');
-    }
+
+    const dx = impact ? impact.rayDirX : z.x - this.px;
+    const dz = impact ? impact.rayDirZ : z.z - this.pz;
+    const rx = computeImpactReaction(
+      impact ? impact.zone : headshot ? 'head' : 'torso',
+      impact ? impact.weaponCategory : isKnife ? 'shotgun' : 'pistol',
+      impact ? impact.staggerPower : isKnife ? 1.6 : 1.0,
+      dx,
+      dz,
+      z.yaw,
+      z.hp <= 0,
+      z.id + Math.round(z.hp)
+    );
+    z.lastHitZone = rx.zone;
+    z.impactSpineX = rx.spinePitchDelta;
+    z.impactSpineZ = rx.spineRollDelta;
+    z.impactHeadX = rx.headPitchDelta;
+    z.impactHeadY = rx.headYawDelta;
+    z.impactDuration = Math.max(0.18, rx.staggerSec);
+    z.impactTimer = z.impactDuration;
+    z.staggerTimer = Math.max(z.staggerTimer ?? 0, rx.staggerSec);
     if (z.hp > 0) {
+      z.knockVX = rx.knockVX;
+      z.knockVZ = rx.knockVZ;
+      if (rx.attackInterrupted && z.attackTimer > 0 && z.attackTimer < 0.72) {
+        z.attackTimer = 0.85; // brief melee windup interruption on heavy/head/leg stagger
+      }
+      if (z.rig.isGlb) playZombieAnim(z.rig, 'hit');
       this.audio.playZombieHurt(
         z.archetype,
         { x: z.x, y: z.y + 1.3, z: z.z },
@@ -3178,8 +4150,11 @@ export class GameEngine {
       this.particles.addBloodPool(z.x, z.z);
       const killPos = this.tmpVec.set(z.x, z.y + (headshot ? z.rig.headCenterY : z.rig.bodyMaxY * 0.55), z.z);
       const impDir = this.tmpDir.set(z.x - this.px, 0, z.z - this.pz).normalize();
-      this.particles.burstGoreGibs(killPos, headshot || isKnife || z.archetype === 'brute');
-      this.physics.spawnGoreChunks(killPos, headshot || z.archetype === 'brute' ? 7 : 4, impDir);
+      const reducedDeathFx = this.settings.horrorIntensity === 'reduced';
+      this.particles.burstGoreGibs(killPos, !reducedDeathFx && (headshot || isKnife || z.archetype === 'brute'));
+      if (!reducedDeathFx) {
+        this.physics.spawnGoreChunks(killPos, headshot || z.archetype === 'brute' ? 7 : 4, impDir);
+      }
       // Conformed DecalGeometry blood splatter on nearby wall behind zombie on lethal hit
       if (headshot || isKnife) {
         this.auxRaycaster.set(killPos, impDir);
@@ -3191,9 +4166,12 @@ export class GameEngine {
           this.particles.addProjectedDecal(bHits[0].object, bHits[0].point, n, 'blood', headshot ? 1.1 : 0.75);
         }
       }
-      // Reactive knockback impulse away from player
-      z.knockVX = impDir.x * (headshot ? 4.8 : 2.6);
-      z.knockVZ = impDir.z * (headshot ? 4.8 : 2.6);
+      // Weighted, direction-dependent non-repetitive collapse impulse away from incoming momentum
+      z.collapsePitch = rx.collapsePitch;
+      z.collapseRoll = rx.collapseRoll;
+      z.collapseYawDelta = rx.collapseYawDelta;
+      z.knockVX = rx.knockVX;
+      z.knockVZ = rx.knockVZ;
       const pts = isKnife ? 130 : headshot ? 100 : z.archetype === 'brute' ? 200 : 50;
       rewardPoints(pts);
 
@@ -3317,7 +4295,7 @@ export class GameEngine {
   }
 
   private updateWaveSpawner(dt: number): void {
-    if (this.coop.role === 'client') return;
+    if (this.coop.role === 'client' || this.devEnemyFree) return;
     const alive = this.countAliveZombies();
     const cap = computeMaxActiveZombies(this.round, DIFFICULTIES[this.settings.difficulty].spawnCapBonus);
 
@@ -3461,15 +4439,14 @@ export class GameEngine {
         const z = this.zombies[i];
         if (z.hitFlash > 0) {
           z.hitFlash -= dt;
-          for (const m of z.rig.bodyMaterials) {
-            m.emissive.setHex(z.hitFlash > 0 ? 0x6b1414 : z.archetype === 'crawler' ? 0x284b0f : 0x000000);
-            m.emissiveIntensity = z.hitFlash > 0 ? 0.9 : z.archetype === 'crawler' ? 0.55 : 0;
-          }
+          setRigHitFlash(z.rig, z.hitFlash > 0, z.archetype === 'crawler');
         }
         if (z.state === 'dying') {
           z.deathTimer -= dt;
           if (z.rig.isGlb && z.rig.mixer) {
+            setSubtreeMatrixAutoSkip(z.rig.root, false);
             z.rig.mixer.update(dt);
+            markRigSkeletonsDirty(z.rig);
             if (z.deathTimer < 0.35) z.rig.root.position.y = THREE.MathUtils.lerp(z.rig.root.position.y, -0.45, dt * 4);
           } else {
             z.rig.root.rotation.x = THREE.MathUtils.lerp(z.rig.root.rotation.x, -Math.PI / 2.1, dt * 7);
@@ -3494,6 +4471,7 @@ export class GameEngine {
           else if (z.archetype === 'runner' || z.archetype === 'hound') playZombieAnim(z.rig, 'run');
           else playZombieAnim(z.rig, 'walk');
           z.rig.mixer.update(dt);
+          markRigSkeletonsDirty(z.rig);
         }
       }
       return;
@@ -3515,10 +4493,24 @@ export class GameEngine {
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
 
-      // Restore previous frame's additive vault bone pose so AnimationMixer never drifts
+      // Restore previous frame's additive vault/horror bone pose ONLY when mixer will tick (avoids 1-frame snaps at LOD 2/4!)
       if (z.vaultUndo.length > 0) {
-        for (const u of z.vaultUndo) u.bone.rotation.x -= u.dx;
-        z.vaultUndo.length = 0;
+        let shouldRestore = z.state === 'dying' || z.state === 'vaulting' || !z.rig.isGlb || !z.rig.mixer;
+        if (!shouldRestore) {
+          this.tmpSphere.center.set(z.x, z.y + 1.0, z.z);
+          this.tmpSphere.radius = 1.65;
+          const distPre = Math.hypot(this.px - z.x, this.pz - z.z);
+          const inViewPre = distPre < 3.2 || this.tmpFrustum.intersectsSphere(this.tmpSphere);
+          shouldRestore = shouldTickZombieMixer(this.devFrameCount, z.id, inViewPre, distPre, false);
+        }
+        if (shouldRestore) {
+          for (const u of z.vaultUndo) {
+            u.bone.rotation.x -= u.dx;
+            if (u.dy) u.bone.rotation.y -= u.dy;
+            if (u.dz) u.bone.rotation.z -= u.dz;
+          }
+          z.vaultUndo.length = 0;
+        }
       }
 
       if (z.state === 'dying') {
@@ -3528,15 +4520,31 @@ export class GameEngine {
           z.y = Math.max(0, z.y - dt * 3.8);
           z.rig.root.position.y = z.y;
         }
-        z.rig.root.rotation.z = THREE.MathUtils.lerp(z.rig.root.rotation.z, 0, dt * 10);
+        // Weighted, direction-dependent non-repetitive collapse (falls away from projectile momentum!)
+        const dv = z.rig.deathVariant ?? (z.id % 4);
+        const targetRoll = z.collapseRoll ?? (dv === 1 ? 0.28 : dv === 2 ? -0.26 : 0);
+        const targetPitch = z.collapsePitch ?? (dv === 0 ? -0.18 : dv === 3 ? 0.16 : -0.1);
+        z.rig.root.rotation.z = THREE.MathUtils.lerp(z.rig.root.rotation.z, targetRoll, Math.min(1, dt * 6));
+        z.rig.root.rotation.x = THREE.MathUtils.lerp(
+          z.rig.root.rotation.x,
+          z.rig.isGlb ? targetPitch : -Math.PI / 2.1,
+          Math.min(1, dt * 6)
+        );
+        if (z.collapseYawDelta) {
+          z.rig.root.rotation.y += z.collapseYawDelta * dt * 0.9;
+        }
         z.rig.root.scale.set(1, 1, 1);
+        if (z.rig.jawBone && z.rig.jawBaseX !== undefined) {
+          z.rig.jawBone.rotation.x = THREE.MathUtils.lerp(z.rig.jawBone.rotation.x, z.rig.jawBaseX + 0.34, dt * 8);
+        }
         if (z.rig.isGlb && z.rig.mixer) {
+          setSubtreeMatrixAutoSkip(z.rig.root, false);
           z.rig.mixer.update(dt);
+          markRigSkeletonsDirty(z.rig);
           if (z.deathTimer < 0.35) {
             z.rig.root.position.y = THREE.MathUtils.lerp(z.rig.root.position.y, -0.45, dt * 4);
           }
         } else {
-          z.rig.root.rotation.x = THREE.MathUtils.lerp(z.rig.root.rotation.x, -Math.PI / 2.1, dt * 7);
           z.rig.root.position.y = THREE.MathUtils.lerp(z.rig.root.position.y, -0.3, dt * 4);
         }
         if (z.deathTimer <= 0) {
@@ -3549,10 +4557,7 @@ export class GameEngine {
       // Hit flash + Blind Stalker predator silhouette & readable lunge windup telegraph!
       if (z.hitFlash > 0) {
         z.hitFlash -= dt;
-        for (const m of z.rig.bodyMaterials) {
-          m.emissive.setHex(z.hitFlash > 0 ? 0x6b1414 : z.archetype === 'crawler' ? 0x284b0f : 0x000000);
-          m.emissiveIntensity = z.hitFlash > 0 ? 0.9 : z.archetype === 'crawler' ? 0.55 : 0;
-        }
+        setRigHitFlash(z.rig, z.hitFlash > 0, z.archetype === 'crawler');
       } else if (z.archetype === 'hound') {
         const lungeTelegraph = z.state === 'chasing' && z.attackTimer <= 0.26 && Math.hypot(this.px - z.x, this.pz - z.z) < 2.2;
         const emHex = lungeTelegraph ? 0x7a2410 : this.fogBlend > 0.15 ? 0x3b1e0c : 0x1a0c06;
@@ -3577,21 +4582,33 @@ export class GameEngine {
         continue;
       }
 
-      // Spatialized groan audio
+      // Spatialized groan, Blind Stalker hunting click & stride-synced footsteps (NZ-009)
       z.groanTimer -= dt;
       if (z.groanTimer <= 0) {
-        z.groanTimer = 3.5 + Math.random() * 5.0;
+        z.groanTimer = z.archetype === 'hound' ? 1.8 + Math.random() * 2.2 : 3.5 + Math.random() * 5.0;
         const dist = Math.hypot(z.x - this.px, z.z - this.pz);
         const relAngle = Math.atan2(z.x - this.px, z.z - this.pz) + this.yaw;
         const occluded = this.isBlockedByClosedDoor(this.px, this.pz, z.x, z.z);
-        this.audio.playZombieGroan(
-          dist,
-          -Math.sin(relAngle),
-          z.archetype === 'hound',
-          z.archetype,
-          { x: z.x, y: z.y + 1.4, z: z.z },
-          occluded
-        );
+        if (z.archetype === 'hound' && dist < 13) {
+          this.audio.playBlindStalkerHunt({ x: z.x, y: z.y + 1.0, z: z.z }, dist);
+        } else {
+          this.audio.playZombieGroan(
+            dist,
+            -Math.sin(relAngle),
+            z.archetype === 'hound',
+            z.archetype,
+            { x: z.x, y: z.y + 1.4, z: z.z },
+            occluded
+          );
+        }
+        if (dist < 16 && z.speed > 0.3) {
+          this.audio.playZombieLocomotionStep(
+            z.archetype,
+            { x: z.x, y: z.y + 0.1, z: z.z },
+            this.getSurfaceAt(z.x, z.z).surface,
+            occluded
+          );
+        }
       }
 
       let targetDirX = 0;
@@ -3712,7 +4729,7 @@ export class GameEngine {
             z.attackTimer = houndCfg ? houndCfg.attackCooldown : 0.95;
             this.audio.playZombieAttack(z.archetype, { x: z.x, y: z.y + 1.4, z: z.z });
             if (isLocalTarget) {
-              this.applyDamageToPlayer(z.damage);
+              this.applyDamageToPlayer(z.damage, z.x, z.z);
             } else {
               this.coop.sendTo(chaseTarget.id, { type: 'zhit', targetId: chaseTarget.id, damage: z.damage });
             }
@@ -3789,7 +4806,7 @@ export class GameEngine {
               : z.speed;
         const accelRate = z.archetype === 'hound' ? 11.5 : 18;
         z.curSpeed = THREE.MathUtils.lerp(z.curSpeed ?? z.speed, baseTargetSpd, Math.min(1, dt * accelRate));
-        const effSpeed = observerWatched ? 0 : z.curSpeed;
+        const effSpeed = observerWatched || this.devFreezeEnemies ? 0 : z.curSpeed;
         const mx = targetDirX * effSpeed + sepX + z.knockVX;
         const mz = targetDirZ * effSpeed + sepZ + z.knockVZ;
         const mLen = Math.hypot(mx, mz);
@@ -3811,44 +4828,86 @@ export class GameEngine {
           z.z = nz;
         }
         // Weighted natural turn rate toward heading (no instant robotic 180° snaps!)
-        const desiredYaw = Math.atan2(targetDirX, targetDirZ);
-        let dYaw = desiredYaw - z.yaw;
-        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-        z.yaw += dYaw * Math.min(1, dt * (z.archetype === 'hound' ? 11.5 : 6.8));
+        if (!this.devFreezeEnemies) {
+          const desiredYaw = Math.atan2(targetDirX, targetDirZ);
+          let dYaw = desiredYaw - z.yaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          z.yaw += dYaw * Math.min(1, dt * (z.archetype === 'hound' ? 11.5 : 6.8));
+        }
       }
 
       // Update skeletal GLB AnimationMixer OR procedural limb animation!
       z.animPhase += dt * (z.speed * 3.1);
+      const prevPosX = z.rig.root.position.x;
+      const prevPosY = z.rig.root.position.y;
+      const prevPosZ = z.rig.root.position.z;
+      const prevRotX = z.rig.root.rotation.x;
+      const prevRotY = z.rig.root.rotation.y;
+      const prevRotZ = z.rig.root.rotation.z;
+      const prevScaleY = z.rig.root.scale.y;
       z.rig.root.position.set(z.x, z.y, z.z);
       z.rig.root.rotation.set(z.vaultPitch, z.yaw, z.vaultRoll);
       z.rig.root.scale.set(1, z.vaultScaleY, 1);
+      const zMoved =
+        Math.abs(z.x - prevPosX) > 0.0005 ||
+        Math.abs(z.y - prevPosY) > 0.0005 ||
+        Math.abs(z.z - prevPosZ) > 0.0005 ||
+        Math.abs(z.vaultPitch - prevRotX) > 0.0005 ||
+        Math.abs(z.yaw - prevRotY) > 0.0005 ||
+        Math.abs(z.vaultRoll - prevRotZ) > 0.0005 ||
+        Math.abs(z.vaultScaleY - prevScaleY) > 0.0005;
 
       if (z.rig.isGlb && z.rig.mixer) {
         const dzSq = (this.px - z.x) * (this.px - z.x) + (this.pz - z.z) * (this.pz - z.z);
         const distToP = Math.sqrt(dzSq);
+        // NZ-007/007B: Real camera-frustum sphere culling + dirty mark on offscreen re-entry!
+        this.tmpSphere.center.set(z.x, z.y + 1.0, z.z);
+        this.tmpSphere.radius = 1.65;
+        const inRealView = distToP < 3.2 || this.tmpFrustum.intersectsSphere(this.tmpSphere);
+        const wasVisible = z.rig.root.visible;
+        z.rig.root.visible = inRealView;
+        const reEnteredView = !wasVisible && inRealView;
+        if (reEnteredView) markRigSkeletonsDirty(z.rig);
         const baseSpd = computeZombieSpeed(this.round, DIFFICULTIES[this.settings.difficulty].speedMult);
         const targetYawForAnim = z.state === 'vaulting' && z.windowRef ? Math.atan2(z.windowRef.spec.dirX, z.windowRef.spec.dirZ) : z.yaw;
+        const playerYawFromZ = Math.atan2(this.px - z.x, this.pz - z.z);
+        if (z.impactTimer && z.impactTimer > 0) z.impactTimer = Math.max(0, z.impactTimer - dt);
+        if (z.staggerTimer && z.staggerTimer > 0) z.staggerTimer = Math.max(0, z.staggerTimer - dt);
+        const impW =
+          z.impactTimer && z.impactDuration && z.impactDuration > 0.01
+            ? Math.min(1, z.impactTimer / z.impactDuration)
+            : 0;
         const { telemetry } = updateZombieAnimController(z.rig, z.archetype, this.devFrameCount, {
           dt,
           speed: z.speed,
           baseSpeed: baseSpd,
           distToPlayer: distToP,
+          playerYawFromZombie: playerYawFromZ,
           isAttacking: z.state === 'breaking_window' || z.attackTimer > 0.65,
           isCrawling: z.archetype === 'crawler',
           isVaulting: z.state === 'vaulting',
           isDead: false,
-          staggerTimer: z.hitFlash,
+          staggerTimer: Math.max(z.hitFlash, z.staggerTimer ?? 0),
+          impactWeight: impW,
+          impactSpineX: z.impactSpineX,
+          impactSpineZ: z.impactSpineZ,
+          impactHeadX: z.impactHeadX,
+          impactHeadY: z.impactHeadY,
           targetYaw: targetYawForAnim,
           currentYaw: z.yaw,
           worldTime: this.worldTime,
           seed: z.id,
-          inView: dzSq < 900,
+          inView: inRealView,
+          undoOut: z.vaultUndo,
         });
-        void telemetry;
+        // NZ-007B: Skip 66-bone updateMatrixWorld traversal when invisible or static between LOD ticks!
+        const zNeedsMW = inRealView && (zMoved || telemetry.mixerTicked || z.state === 'vaulting' || reEnteredView);
+        setSubtreeMatrixAutoSkip(z.rig.root, !zNeedsMW);
 
         // Layer additive climb/tuck bone pose onto Mixamo skeleton while vaulting the window!
         if (z.state === 'vaulting' && z.rig.vaultBones) {
+          markRigSkeletonsDirty(z.rig);
           const pose = sampleVaultPose(z.vaultProgress, z.archetype);
           const tk = pose.tuck;
           const vb = z.rig.vaultBones;
@@ -3865,23 +4924,6 @@ export class GameEngine {
           pushBone(vb.rightLeg, 0.95 * tk);
           pushBone(vb.leftArm, -0.34 * tk);
           pushBone(vb.rightArm, -0.34 * tk);
-        }
-
-        // Unnatural broken-neck erratic twitch & jaw snarl synced to horror state (restored via vaultUndo!)
-        if (z.state === 'chasing' && z.archetype !== 'hound' && z.archetype !== 'crawler' && z.rig.vaultBones?.spine) {
-          const twitchGate = Math.sin(this.worldTime * 4.3 + z.id * 3.1) * Math.sin(this.worldTime * 11.7 + z.id);
-          const twitchX = twitchGate > 0.82 ? 0.14 : 0.04;
-          z.rig.vaultBones.spine.rotation.x += twitchX;
-          z.vaultUndo.push({ bone: z.rig.vaultBones.spine, dx: twitchX });
-        }
-
-        // Procedural `mixamorig:Jaw` snarl/bite animation synced to attack & groans!
-        if (z.rig.jawBone) {
-          const open =
-            z.attackTimer > 0.65 || z.state === 'breaking_window' || z.state === 'vaulting'
-              ? 0.22 + Math.abs(Math.sin(this.worldTime * 11)) * 0.26
-              : Math.max(0, Math.sin(this.worldTime * 2.1 + z.id)) * 0.08;
-          z.rig.jawBone.rotation.x = (z.rig.jawBaseX ?? 0) + open;
         }
       } else {
         if (z.state === 'vaulting') {
@@ -3931,13 +4973,22 @@ export class GameEngine {
     this.emitHud(true);
   }
 
-  private applyDamageToPlayer(dmg: number): void {
+  private applyDamageToPlayer(dmg: number, attackerX?: number, attackerZ?: number): void {
     if (this.phase !== 'playing' || this.godMode || this.downed) return;
+    if (this.devGodMode) return;
     this.health -= dmg;
     this.timeSinceHit = 0;
-    this.damageAlpha = Math.min(1, this.damageAlpha + 0.65);
-    this.glitchPulse = Math.max(this.glitchPulse, dmg >= 30 ? 0.16 : 0.1);
-    this.screenShake = Math.max(this.screenShake, 0.16);
+    this.damageAlpha = Math.min(0.95, this.damageAlpha + 0.62);
+    if (attackerX !== undefined && attackerZ !== undefined) {
+      this.damageHitAngle = computeDirectionalHitAngle(this.px, this.pz, this.yaw, attackerX, attackerZ);
+    } else {
+      this.damageHitAngle = 0;
+    }
+    const reducedFx = Boolean(this.settings.reducedMotion) || this.settings.horrorIntensity === 'reduced';
+    if (!reducedFx) {
+      this.glitchPulse = Math.max(this.glitchPulse, dmg >= 30 ? 0.11 : 0.06);
+    }
+    this.screenShake = Math.max(this.screenShake, reducedFx ? 0.02 : 0.09);
     this.audio.playPlayerDamage();
 
     if (this.health <= 0) {
@@ -4000,6 +5051,9 @@ export class GameEngine {
     }
 
     // Living industrial world animations (swaying cables/chains, curtains, flicker, beacon, drips)
+    const westDoorOpen = this.builtMap.doors.some((d) => d.spec.id === 'depot_west_gate' && d.opened);
+    const eastDoorOpen = this.builtMap.doors.some((d) => d.spec.id === 'depot_east_gate' && d.opened);
+    const anyYardDoorOpen = westDoorOpen || eastDoorOpen;
     this.builtMap.updateDetail(
       dt,
       this.worldTime,
@@ -4012,17 +5066,23 @@ export class GameEngine {
       this.horrorDirector.state.chainImpulse,
       this.horrorDirector.state.curtainGust,
       this.px,
-      this.pz
+      this.pz,
+      anyYardDoorOpen,
+      westDoorOpen,
+      eastDoorOpen,
+      this.getCurrentZoneId()
     );
+    // Proximity-driven 3D HRTF sewer drip & cryo-pod hum (smoothly attenuated by distance)
+    this.audio.updateExpansionAmbience(this.px, this.pz, this.powerOn, this.horrorDirector.state.blackout);
 
-    // REAL rigged GLB horror apparition behind wired-glass/windows or inside open Containment Boxcar doorway!
+    // REAL rigged GLB horror apparition (#1 window look-away vanish & #8 peripheral retreating silhouette!)
     const silSlot = this.horrorDirector.state.silhouetteSlot;
     const silAlpha = this.horrorDirector.state.silhouetteAlpha;
+    const isPeriph = this.horrorDirector.state.silhouettePeripheral;
     if (silSlot >= 0 && silAlpha > 0.05 && assetLibrary.ready) {
       if (!this.apparitionRig) {
         this.apparitionRig = createZombieRig('walker', this.currentMapId);
         playZombieAnim(this.apparitionRig, 'idle');
-        // Clone materials so shared zombie archetype materials remain completely untouched!
         this.apparitionRig.root.traverse((obj) => {
           if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
             const isoMat = obj.material.clone();
@@ -4037,18 +5097,83 @@ export class GameEngine {
         });
         this.scene.add(this.apparitionRig.root);
       }
-      const slot = this.apparitionSlots[silSlot % this.apparitionSlots.length];
+      if (isPeriph) {
+        if (!this.peripheralAnchor.active) {
+          const side = this.horrorDirector.state.silhouetteSide || 1;
+          // Place genuinely OUTSIDE flashlight core (0.80 rad -> cos=0.70 < 0.80 trigger threshold!)
+          const angle = this.yaw + side * 0.80;
+          const bx = -Math.sin(angle);
+          const bz = -Math.cos(angle);
+          this.peripheralAnchor = {
+            x: this.px + bx * 6.8,
+            z: this.pz + bz * 6.8,
+            ry: angle + Math.PI,
+            backX: bx,
+            backZ: bz,
+            active: true,
+          };
+        }
+        const retreatDist = this.horrorDirector.state.silhouetteRetreat * 4.2;
+        this.apparitionRig.root.position.set(
+          this.peripheralAnchor.x + this.peripheralAnchor.backX * retreatDist,
+          0,
+          this.peripheralAnchor.z + this.peripheralAnchor.backZ * retreatDist
+        );
+        this.apparitionRig.root.rotation.set(0, this.peripheralAnchor.ry, 0);
+      } else {
+        this.peripheralAnchor.active = false;
+        const slot = this.apparitionSlots[silSlot % this.apparitionSlots.length];
+        this.apparitionRig.root.position.set(slot.x, 0, slot.z);
+        this.apparitionRig.root.rotation.set(0, slot.ry + Math.sin(this.worldTime * 0.45) * 0.06, 0);
+      }
       this.apparitionRig.root.visible = true;
       this.apparitionRig.root.traverse((obj) => {
         if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial && obj.material.transparent) {
           obj.material.opacity = Math.min(0.86, silAlpha);
         }
       });
-      this.apparitionRig.root.position.set(slot.x, 0, slot.z);
-      this.apparitionRig.root.rotation.set(0, slot.ry + Math.sin(this.worldTime * 0.45) * 0.06, 0);
       this.apparitionRig.mixer?.update(dt * 0.55);
-    } else if (this.apparitionRig) {
-      this.apparitionRig.root.visible = false;
+      markRigSkeletonsDirty(this.apparitionRig);
+    } else {
+      this.peripheralAnchor.active = false;
+      if (this.apparitionRig) this.apparitionRig.root.visible = false;
+    }
+
+    // #6: Slowly opening non-progression utility doors
+    this.watchingFacility?.updatePhantomDoor(
+      this.horrorDirector.state.phantomDoorId,
+      this.horrorDirector.state.phantomDoorProgress,
+      dt
+    );
+
+    // #9: Apparently dormant non-combat infected husk (reuses frozen walker geometry, ZERO creature redesign/hitbox!)
+    const dormAlert = this.horrorDirector.state.dormantAlertLevel;
+    if (this.phase === 'playing' && assetLibrary.ready) {
+      if (!this.dormantRig) {
+        this.dormantRig = createZombieRig('walker', this.currentMapId, 'walker');
+        playZombieAnim(this.dormantRig, 'idle');
+        this.dormantHeadBone = this.dormantRig.animBones?.head ?? null;
+        this.dormantRig.root.position.set(this.dormantPos.x, 0, this.dormantPos.z);
+        this.dormantRig.root.rotation.set(0.32, this.dormantPos.yaw, 0);
+        this.dormantRig.root.scale.setScalar(0.92);
+        this.scene.add(this.dormantRig.root);
+      }
+      this.dormantRig.root.visible = true;
+      // Advance idle mixer so the slumped husk breathes organically (ZERO bind T-pose!)
+      this.dormantRig.mixer?.update(dt * (0.28 + dormAlert * 0.55));
+      markRigSkeletonsDirty(this.dormantRig);
+      // Slump down when dormant, slowly straighten & turn head toward player when alert!
+      const slumpX = THREE.MathUtils.lerp(0.32, 0.04, dormAlert);
+      this.dormantRig.root.rotation.x = slumpX;
+      this.dormantRig.root.position.y = THREE.MathUtils.lerp(-0.18, 0.0, dormAlert);
+      if (this.dormantHeadBone) {
+        const toPlayer = Math.atan2(this.px - this.dormantPos.x, this.pz - this.dormantPos.z) - this.dormantPos.yaw;
+        const clamped = THREE.MathUtils.clamp(Math.atan2(Math.sin(toPlayer), Math.cos(toPlayer)), -0.75, 0.75);
+        this.dormantHeadBone.rotation.y = clamped * dormAlert;
+        this.dormantHeadBone.rotation.x = THREE.MathUtils.lerp(0.45, -0.05, dormAlert);
+      }
+    } else if (this.dormantRig) {
+      this.dormantRig.root.visible = false;
     }
 
     // Power Switch lever animation
@@ -4079,7 +5204,7 @@ export class GameEngine {
         this.pz >= tb.minZ - 0.35 &&
         this.pz <= tb.maxZ + 0.35
       ) {
-        this.applyDamageToPlayer(35 * dt);
+        this.applyDamageToPlayer(35 * dt, (tb.minX + tb.maxX) * 0.5, (tb.minZ + tb.maxZ) * 0.5);
       }
       if (trap.timer <= 0) {
         trap.active = false;
@@ -4581,6 +5706,8 @@ export class GameEngine {
       hitmarkerKind: this.hitmarkerKind,
       hitmarkerAlpha: this.hitmarkerAlpha,
       damageAlpha: this.damageAlpha,
+      damageHitAngle: this.damageHitAngle,
+      lowHpVignette: this.lowHpVignette,
       healPulse: this.healPulse,
       nukeFlash: this.nukeFlash,
       perks: Array.from(this.perks),
@@ -4713,10 +5840,11 @@ export class GameEngine {
 
     const inv = this.settings.invertY ? -1 : 1;
     this.pitch = THREE.MathUtils.clamp(this.pitch - dy * sens * inv, -1.45, 1.45);
-    // Subtle spring-damper weapon lag sway on camera turn
+    // Per-weapon weighted directional inertia lag sway on camera turn (NZ-008)
     if (!this.settings.reducedMotion) {
-      this.swayX = THREE.MathUtils.clamp(this.swayX - dx * 0.00065, -0.045, 0.045);
-      this.swayY = THREE.MathUtils.clamp(this.swayY + dy * 0.00045, -0.03, 0.03);
+      const inert = this.activeWeapon ? WEAPON_HANDLING[this.activeWeapon.defId].inertiaAmt : 1.0;
+      this.swayX = THREE.MathUtils.clamp(this.swayX - dx * 0.00062 * inert, -0.055, 0.055);
+      this.swayY = THREE.MathUtils.clamp(this.swayY + dy * 0.00042 * inert, -0.036, 0.036);
     }
   };
 
@@ -4833,17 +5961,30 @@ export class GameEngine {
     sharedGeo?.dispose();
     this.groundFogSheets = [];
     if (!this.groundFogMat) return;
-    const count = this.effectiveTier === 'low' ? 8 : this.effectiveTier === 'medium' ? 14 : 20;
+    // NZ-007D: Evenly spaced non-piling grid on medium cuts stacked transparent overdraw in half
+    // while keeping full atmospheric coverage across every zone!
+    const count = this.effectiveTier === 'low' ? 6 : this.effectiveTier === 'medium' ? 8 : 20;
     const { minX, maxX, minZ, maxZ } = this.blueprint.bounds;
-    const geo = new THREE.PlaneGeometry(15, 15);
+    const planeSize = this.effectiveTier === 'medium' ? 18 : 15;
+    const geo = new THREE.PlaneGeometry(planeSize, planeSize);
+    const cols = this.effectiveTier === 'medium' ? 4 : Math.max(2, Math.ceil(Math.sqrt(count)));
+    const rows = Math.max(2, Math.ceil(count / cols));
+    const spanX = Math.max(4, maxX - minX - 10);
+    const spanZ = Math.max(4, maxZ - minZ - 10);
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(geo, this.groundFogMat);
-      const baseX = minX + 4 + Math.random() * Math.max(4, maxX - minX - 8);
-      const baseZ = minZ + 4 + Math.random() * Math.max(4, maxZ - minZ - 8);
-      const y = 0.28 + (i % 4) * 0.34;
+      const baseX =
+        this.effectiveTier === 'medium'
+          ? minX + 5 + (((i % cols) + 0.5) / cols) * spanX + (Math.random() - 0.5) * 3.0
+          : minX + 4 + Math.random() * Math.max(4, maxX - minX - 8);
+      const baseZ =
+        this.effectiveTier === 'medium'
+          ? minZ + 5 + ((Math.floor(i / cols) + 0.5) / rows) * spanZ + (Math.random() - 0.5) * 3.0
+          : minZ + 4 + Math.random() * Math.max(4, maxZ - minZ - 8);
+      const y = 0.28 + (i % 3) * 0.36;
       mesh.rotation.x = -Math.PI / 2;
       mesh.position.set(baseX, y, baseZ);
-      mesh.scale.setScalar(0.85 + Math.random() * 0.65);
+      mesh.scale.setScalar(this.effectiveTier === 'medium' ? 0.92 + Math.random() * 0.22 : 0.85 + Math.random() * 0.65);
       this.groundFogGroup.add(mesh);
       this.groundFogSheets.push({
         mesh,
@@ -4861,6 +6002,7 @@ export class GameEngine {
     return {
       onPowerFail: (isOff: boolean) => {
         this.audio.playPowerFail(isOff);
+        this.audio.playMachineryWindDown(isOff);
         if (isOff) this.glitchPulse = Math.max(this.glitchPulse, 0.14);
       },
       onBehindCue: () => this.audio.playBehindCue(this.px, this.pz, this.yaw),
@@ -4876,13 +6018,85 @@ export class GameEngine {
       },
       onFailedIntercom: () => this.audio.playFailedIntercom(),
       onFreightShift: () => this.audio.playFreightShift({ x: 0, y: 1.6, z: -15.2 }),
-      onUndercarriageScrape: () => this.audio.playUndercarriageScrape({ x: 0, y: 0.4, z: -15.2 }),
-      onChainImpulse: () => this.audio.playBehindCue(this.px, this.pz, this.yaw),
+      onUndercarriageScrape: () => {
+        this.audio.playUndercarriageScrape({ x: 0, y: 0.4, z: -15.2 });
+        this.audio.playUnderfloorMovement({ x: this.px + Math.sin(this.yaw) * 3.0, y: -0.3, z: this.pz + Math.cos(this.yaw) * 3.0 });
+      },
+      onChainImpulse: () => {
+        this.audio.playBehindCue(this.px, this.pz, this.yaw);
+        this.audio.playWallScratch({ x: this.px + Math.cos(this.yaw) * 3.2, y: 1.4, z: this.pz - Math.sin(this.yaw) * 3.2 });
+      },
       onQuarantineCurtain: () => this.audio.playDistantDreadEcho(),
       onEnvironmentalChange: () => {
         this.powerDip = Math.max(this.powerDip, 0.55);
+        this.audio.playIndependentRelay({ x: this.px - Math.cos(this.yaw) * 4.0, y: 1.5, z: this.pz + Math.sin(this.yaw) * 4.0 });
+      },
+      // NZ-006: THE WATCHING FACILITY callbacks
+      onApparitionVanish: () => {
+        const sl = this.apparitionSlots[Math.max(0, this.horrorDirector.state.silhouetteSlot) % this.apparitionSlots.length];
+        this.audio.playSoftLatchClick({ x: sl.x, y: 1.5, z: sl.z });
+      },
+      onMimicStep: (isExtraAfterStop: boolean, stepIdx: number) => {
+        this.audio.playMimicFootstep(this.px, this.pz, this.yaw, isExtraAfterStop, stepIdx);
+      },
+      onFreightImpact: (beat: number) => {
+        this.audio.playFreightImpact({ x: 0, y: 1.4, z: -15.2 }, beat);
+      },
+      onEmergencyAnnouncement: () => {
+        this.audio.playEmergencyAnnouncement({ x: this.px, y: 4.5, z: this.pz });
+      },
+      onObjectDisplace: (zoneId: string) => {
+        const curZone = this.getCurrentZoneId();
+        const isBoxVis = (box: THREE.Box3) => {
+          this.camera.updateMatrixWorld(false);
+          this.tmpProjMat.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+          this.tmpFrustum.setFromProjectionMatrix(this.tmpProjMat);
+          return this.tmpFrustum.intersectsBox(box);
+        };
+        if (!this.watchingFacility?.displaceZonePropSafe(zoneId, curZone, isBoxVis)) {
+          const fallback = this.watchingFacility?.findUnobservedDisplacementZone(curZone, this.visitedZones, isBoxVis);
+          if (fallback) {
+            this.watchingFacility?.displaceZonePropSafe(fallback, curZone, isBoxVis);
+            this.audio.playFurnitureDrag({ x: this.px + 4.5, y: 0.5, z: this.pz - 4.0 });
+          }
+        } else {
+          this.audio.playFurnitureDrag({ x: this.px - 4.5, y: 0.5, z: this.pz - 3.5 });
+        }
+      },
+      onPhantomDoorCreak: (doorId: string) => {
+        const entry = this.watchingFacility?.phantomDoors.get(doorId);
+        const pos = entry ? { x: entry.def.x, y: 1.2, z: entry.def.z } : { x: this.px + 4, y: 1.2, z: this.pz + 4 };
+        this.audio.playPhantomDoorCreak(pos);
+      },
+      onDistantDistress: () => {
+        // Strictly originates from inaccessible sealed rooms/compartments
+        const spots = [
+          { x: 14.5, y: 1.6, z: 2.0 },    // Locked Admin annex
+          { x: 0.0, y: 1.5, z: -18.5 },   // Sealed Boxcar rear bulkhead
+          { x: -27.5, y: 1.4, z: -15.0 }, // Cistern dead-end
+          { x: 4.0, y: 4.2, z: -9.5 },    // Upper Power catwalk
+        ];
+        const p = spots[Math.floor(Math.random() * spots.length)];
+        this.audio.playDistantDistress(p);
+      },
+      onSilhouetteRetreat: () => {
+        this.audio.playSoftLatchClick({ x: this.peripheralAnchor.x, y: 1.2, z: this.peripheralAnchor.z });
+      },
+      onDormantAlert: () => {
+        this.audio.playDormantExhale({ x: this.dormantPos.x, y: 1.0, z: this.dormantPos.z });
+      },
+      onStalkerTrail: () => {
+        this.watchingFacility?.revealStalkerTrail(this.px, this.pz, this.yaw);
       },
     };
+  }
+
+  private isWorldPointVisible(x: number, y: number, z: number): boolean {
+    this.camera.updateMatrixWorld(false);
+    this.tmpProjMat.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.tmpFrustum.setFromProjectionMatrix(this.tmpProjMat);
+    this.tmpVisVec.set(x, y, z);
+    return this.tmpFrustum.containsPoint(this.tmpVisVec);
   }
 
   private getCurrentZoneId(): string {

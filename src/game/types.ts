@@ -101,16 +101,22 @@ export interface GameSettings {
   invertY: boolean;
   masterVolume: number;
   sfxVolume: number;
+  creatureVolume?: number;
   ambienceVolume: number;
   uiVolume: number;
   musicVolume: number;
   muted: boolean;
+  audioReducedIntensity?: boolean;
+  directionalCaptions?: boolean;
   graphics: GraphicsQuality;
   frameCap?: FrameCap;
   horrorIntensity?: HorrorIntensity;
   visualStyle: VisualStyle;
   showCrosshair: boolean;
   reducedMotion: boolean;
+  reducedFlashing?: boolean;
+  brightness?: number;
+  touchSensitivity?: number;
   difficulty: DifficultyId;
   mapId: MapId;
 }
@@ -173,6 +179,8 @@ export interface GameHudState {
   hitmarkerKind: 'none' | 'normal' | 'headshot' | 'kill';
   hitmarkerAlpha: number;
   damageAlpha: number;
+  damageHitAngle?: number;
+  lowHpVignette?: number;
   healPulse: number;
   nukeFlash: number;
   perks: PerkId[];
